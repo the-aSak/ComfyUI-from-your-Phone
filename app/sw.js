@@ -1,6 +1,9 @@
 // Keeps the app shell available offline. Network first, so updates show up on the next reload.
-const CACHE = "shell-v74";
-const SHELL = ["./", "app.js", "api.js", "editor.js", "gallery.js", "mask.js", "picker.js", "reorder.js", "settings.js", "library.js", "prompts.js", "tasks.js", "style.css",
+// A module worker (app.js registers it so): it shares the PC's file addresses with the app (media.js).
+import { copyUrls, isVideo, PREFETCH } from "./media.js";
+
+const CACHE = "shell-v79";
+const SHELL = ["./", "app.js", "api.js", "media.js", "editor.js", "gallery.js", "mask.js", "picker.js", "reorder.js", "settings.js", "library.js", "prompts.js", "tasks.js", "style.css",
   "vendor/photoswipe.esm.min.js", "vendor/photoswipe.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 const shellPaths = () => SHELL.map((p) => new URL(p, self.registration.scope).pathname);
 
@@ -17,7 +20,7 @@ const DATA_PATHS = [/\/phone\/api\/workflows$/, /\/phone\/api\/workflows\/[^/]+$
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== DATA).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => ![CACHE, DATA, PREFETCH].includes(k)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -30,36 +33,81 @@ self.addEventListener("message", (event) => {
 });
 
 const FINISHED = ["done", "error", "cancelled"];
-const VIDEO = /\.(mp4|webm|mov|mkv)$/i;
 
 function describe(job) {
   const ok = job.runs.filter((r) => r.status === "done").length;
   const failed = job.runs.filter((r) => r.status === "error").length;
-  const video = job.runs.some((r) => r.outputs.some((o) => VIDEO.test(o.filename)));
+  const video = job.runs.some((r) => r.outputs.some(isVideo));
   const what = (n) => `${n} ${video ? "video" : "image"}${n === 1 ? "" : "s"}`;
   if (!failed) return `${what(ok)} ready`;
   return ok ? `${what(ok)} ready, ${failed} failed` : `Failed: ${job.runs.find((r) => r.error)?.error ?? "error"}`;
 }
 
+// ---------- gallery copies before the notification ----------
+// With copying on, the notification waits until the gallery copies of the finished job are on the phone (at
+// most PREFETCH_LIMIT): opening the app then only files them, instead of fetching big pictures first.
+// Chrome stops a worker that takes longer than 90 s for a push, notification or not (kPushEventTimeoutSeconds),
+// so this stays well below, leaving room for asking the PC what finished and showing the notification.
+const PREFETCH_LIMIT = 75_000; // ms
+const KEEP_PREFETCHED = 24 * 3600_000; // ms: fetched, but the gallery never took it (it copied by itself meanwhile)
+const settingUrl = () => new URL("copy-setting", self.registration.scope).href;
+
+/** Fetches what gallery.js copyNew will ask for (the same addresses, media.js copyUrls) into PREFETCH. */
+async function prefetchCopies(job) {
+  const copy = await caches.match(settingUrl(), { cacheName: PREFETCH }).then((res) => res?.json());
+  if (copy === undefined || copy === "off") return; // not handed over yet (app not opened since the update), or off
+  const since = Number(copy ?? 0) / 1000; // turned on again: only what finished since then, as in the gallery
+  const cache = await caches.open(PREFETCH);
+  for (const request of await cache.keys()) {
+    if (request.url === settingUrl()) continue;
+    const date = Date.parse((await cache.match(request))?.headers.get("Date"));
+    if (!(Date.now() - date < KEEP_PREFETCHED)) await cache.delete(request);
+  }
+  const urls = job.runs.filter((r) => (r.finished ?? 0) >= since)
+    .flatMap((r) => r.outputs.filter((img) => !img.again)) // a repeat of a file already copied: nothing to fetch
+    .flatMap((img) => Object.values(copyUrls({ ...img, v: job.id })).filter(Boolean))
+    .map((url) => new URL(url, self.registration.scope).href);
+  for (const url of urls) {
+    if (await cache.match(url)) continue;
+    const res = await fetch(url, { cache: "no-store" });
+    if (res.ok) await cache.put(url, res);
+  }
+}
+
+const visibleWindow = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+  .some((w) => w.visibilityState === "visible");
+
+// The push says nothing, so each one takes the newest finished job that no other push took and that has no
+// notification yet: two jobs finishing within a second both get theirs. Pushes run side by side in one worker.
+const taken = new Set();
+
 self.addEventListener("push", (event) => {
   event.waitUntil((async () => {
     const test = Date.now() < testUntil;
-    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    if (!test && windows.some((w) => w.visibilityState === "visible")) return; // the app is open: Tasks shows it
+    if (!test && await visibleWindow()) return; // the app is open: Tasks shows it, the gallery copies
     let title = "Comfy Phone";
     let body = test ? "Notifications work." : "Your images are ready.";
     let tag = "phone";
     if (!test) {
       try {
-        const res = await fetch(new URL("api/jobs", self.registration.scope), { cache: "no-store" });
-        const latest = (await res.json())
+        const [res, shown] = await Promise.all([fetch(new URL("api/jobs", self.registration.scope), { cache: "no-store" }),
+          self.registration.getNotifications()]);
+        const done = (await res.json())
           .filter((j) => !j.cancelled && j.runs.every((r) => FINISHED.includes(r.status)))
           .map((j) => ({ job: j, at: Math.max(...j.runs.map((r) => r.finished ?? 0)) }))
-          .sort((a, b) => b.at - a.at)[0];
-        if (latest && Date.now() / 1000 - latest.at < 600) { // finished in the last 10 minutes
+          .sort((a, b) => b.at - a.at);
+        const tags = new Set(shown.map((n) => n.tag));
+        // None left (a push the PC sent twice, say): the newest, as before; its notification is replaced.
+        const recent = (d) => Date.now() / 1000 - d.at < 600; // finished in the last 10 minutes
+        const latest = done.find((d) => recent(d) && !taken.has(d.job.id) && !tags.has(d.job.id)) ?? done[0];
+        if (latest) taken.add(latest.job.id);
+        if (latest && recent(latest)) {
           title = latest.job.name;
           tag = latest.job.id; // one notification per job, replaced rather than stacked
           body = describe(latest.job);
+          await Promise.race([prefetchCopies(latest.job).catch(() => {}),
+            new Promise((resolve) => setTimeout(resolve, PREFETCH_LIMIT))]);
+          if (await visibleWindow()) return; // opened meanwhile
         }
       } catch { /* PC not reachable from here right now: the plain message */ }
     }
@@ -105,6 +153,11 @@ async function dataFromPcOrCopy(request) {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== location.origin) return;
+  // A gallery copy fetched before the notification. gallery.js fetches its copies with no-store; pictures on
+  // screen (and a video's ranges) never come from here.
+  if (event.request.cache === "no-store" && /\/api\/(thumb|original)$/.test(url.pathname) && !event.request.headers.has("Range")) {
+    return event.respondWith(caches.match(event.request, { cacheName: PREFETCH }).then((hit) => hit ?? fetch(event.request)));
+  }
   if (DATA_PATHS.some((p) => p.test(url.pathname))) return event.respondWith(dataFromPcOrCopy(event.request));
   if (!shellPaths().includes(url.pathname)) return;
   event.respondWith((async () => {

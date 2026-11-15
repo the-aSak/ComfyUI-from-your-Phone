@@ -52,7 +52,8 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
   when it's back.
 
 **Tasks**
-- Progress, time left, a live preview. Pause, resume, skip an image, cancel, reorder.
+- Progress, time left, a live preview. Pause, resume, skip an image, cancel, reorder; or pause, resume and cancel
+  the whole queue at once.
 - Text results (an LLM's answer, say) with Copy, Share and Save as prompt.
 
 **Gallery**
@@ -63,10 +64,12 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
 
 **Prompts & snippets**
 - A library on the phone, backed up to the PC and shared between your devices. Search, reorder.
-- The ☰ menu on every text field: save as prompt or snippet, load a prompt, insert snippets at the cursor.
+- On every text field: the ☰ menu saves or loads a prompt; below the field, "Add snippet" keeps the marked text
+  and "Insert snippets…" puts snippets in at the cursor.
 
 **And**
-- Optional notifications when your images are ready. Light and dark theme. Swipe between tabs.
+- Optional notifications when your images are ready; with copying to the gallery on, they come once the copies are
+  on the phone (up to 75 seconds later). Light and dark theme. Swipe between tabs.
 
 <p align="center">
   <img src="docs/images/viewer.webp" width="18.5%" alt="An image in the gallery viewer">

@@ -98,6 +98,11 @@
       <p id="finished-full" class="muted small" hidden>Only the newest 100 finished tasks are kept.</p>
       <ul id="finished-list" class="list"></ul>
       <p id="tasks-empty" class="empty" hidden>Nothing queued yet.</p>
+      <div id="queue-bar" class="queue-bar" hidden>
+        <button id="pause-all" class="chip" data-all="pause">Pause all</button>
+        <button id="resume-all" class="chip" data-all="resume">Resume all</button>
+        <button id="cancel-all" class="chip danger" data-all="cancel">Cancel all</button>
+      </div>
     </section>
 
     <section id="view-gallery" aria-labelledby="h-gallery" hidden>

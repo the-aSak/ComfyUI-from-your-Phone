@@ -265,7 +265,7 @@ body.editing main { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-b
 .lora .strength { padding: 10px 6px; text-align: center; }
 .lora-actions { display: flex; justify-content: space-between; gap: 12px; }
 
-.generate-bar, .select-bar {
+.generate-bar, .select-bar, .queue-bar {
   position: fixed;
   left: 0;
   right: 0;
@@ -278,6 +278,9 @@ body.editing main { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-b
   border-top: 1px solid var(--surface-2);
 }
 .generate-bar .primary { flex: 1; }
+.queue-bar { gap: 8px; }
+.queue-bar .chip { flex: 1; min-height: 40px; white-space: nowrap; }
+#view-tasks:has(#queue-bar:not([hidden])) { padding-bottom: 64px; } /* the last card stays above the bar */
 /* Typing: the tab bar steps aside, Generate sits right on top of the keyboard. */
 body.keyboard .tabbar { display: none; }
 body.keyboard .generate-bar, body.keyboard .select-bar { bottom: 0; }
@@ -578,6 +581,8 @@ audio.media-preview { display: block; width: 100%; }
 .prompt-sync { margin-top: 4px; font-size: 12px; }
 
 .field-menu { min-width: 36px; min-height: 36px; margin: -6px 0; font-size: 18px; }
+.snippet-chips { display: flex; gap: 8px; margin-top: 8px; }
+.snippet-chips .chip { padding: 6px 12px; white-space: nowrap; }
 .reordering .field-menu { display: none; }
 .menu { position: absolute; z-index: 70; min-width: 220px; padding: 6px; border-radius: 12px; background: var(--surface); border: 1px solid var(--surface-2); box-shadow: 0 8px 24px rgba(0,0,0,.35); display: grid; }
 .menu-item { display: grid; gap: 1px; text-align: left; padding: 10px 12px; border: 0; border-radius: 8px; background: none; cursor: pointer; }

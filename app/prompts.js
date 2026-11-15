@@ -110,7 +110,7 @@ function render() {
   $("#prompt-empty").hidden = shown.length > 0 || editing === "new";
   $("#prompt-empty").textContent = all.length ? "No matches."
     : kind === "prompt" ? "No prompts yet. Tap + New, or save one from a text field (☰)."
-      : "No snippets yet. Tap + New, or save one from a text field (☰).";
+      : "No snippets yet. Tap + New, or mark text in a workflow's field and tap Add snippet.";
   const s = syncState();
   $("#prompt-sync").textContent = s.ok === false
     ? `Not synced with the PC (${s.error}). Everything is kept on this phone.`
@@ -263,14 +263,6 @@ export function fieldMenu(field, label) {
         if (!field.value.trim()) return toast("Nothing to save: the field is empty", "bad");
         saveAsPrompt(field.value);
       } },
-      { label: "Save as snippet", hint: "the marked text, or all of it", run: () => {
-        // Exactly as marked, spaces included: a snippet is inserted as it was saved.
-        const marked = field.value.slice(field.selectionStart, field.selectionEnd);
-        const text = marked || field.value;
-        if (!text.trim()) return toast("Nothing to save: the field is empty", "bad");
-        addEntry("snippet", text);
-        toast("Saved to Snippets", "ok");
-      } },
       { label: "Load prompt…", hint: "replaces the text in this field", run: async () => {
         const list = visible("prompt");
         if (!list.length) return toast("No prompts saved yet", "bad");
@@ -280,19 +272,38 @@ export function fieldMenu(field, label) {
         if (field.value.trim() && field.value !== chosen.text && !confirm("Replace the text in this field with the prompt?")) return;
         setText(field, chosen.text);
       } },
-      { label: "Insert snippet…", hint: "at the cursor", run: async () => {
-        const list = visible("snippet");
-        if (!list.length) return toast("No snippets saved yet", "bad");
-        const start = field.selectionStart ?? field.value.length;
-        const end = field.selectionEnd ?? start;
-        field.blur(); // closes the keyboard (the cursor position is kept above)
-        const text = await pickSnippets(list);
-        if (text === undefined) return;
-        const before = field.value.slice(0, start);
-        const after = field.value.slice(end);
-        setText(field, before + text + after, before.length + text.length); // exactly as saved, nothing added
-      } },
     ], () => (close = null));
   });
   return btn;
+}
+
+/** "Add snippet" (the marked text; greyed out while nothing is marked) and "Insert snippets…" (at the cursor),
+ * always shown under a text field, so nothing moves while typing or marking. */
+export function snippetChips(field) {
+  const add = h("button", { className: "chip", textContent: "Add snippet", onclick: () => {
+    // Exactly as marked, spaces included: a snippet is inserted as it was saved.
+    const marked = field.value.slice(field.selectionStart, field.selectionEnd);
+    if (!marked) return;
+    addEntry("snippet", marked);
+    toast("Saved to Snippets", "ok");
+  } });
+  const insert = h("button", { className: "chip", textContent: "Insert snippets…", onclick: async () => {
+    const list = visible("snippet");
+    if (!list.length) return toast("No snippets saved yet", "bad");
+    const start = field.selectionStart ?? field.value.length;
+    const end = field.selectionEnd ?? start;
+    field.blur(); // closes the keyboard (the cursor position is kept above)
+    const text = await pickSnippets(list);
+    if (text === undefined) return;
+    const before = field.value.slice(0, start);
+    const after = field.value.slice(end);
+    setText(field, before + text + after, before.length + text.length); // exactly as saved, nothing added
+  } });
+  // After the event: a tap places the cursor only once it's handled.
+  const update = () => setTimeout(() => (add.disabled = field.selectionStart === field.selectionEnd));
+  for (const type of ["select", "selectionchange", "input", "keyup", "pointerup", "focus"]) field.addEventListener(type, update);
+  update();
+  const row = h("div", { className: "snippet-chips" }, add, insert);
+  row.addEventListener("pointerdown", (e) => e.preventDefault()); // the field keeps its keyboard and marking
+  return row;
 }

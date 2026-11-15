@@ -217,7 +217,7 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("message", (e) => {
     if (e.data?.open) location.hash = e.data.open;
   });
-  navigator.serviceWorker.register("sw.js")
+  navigator.serviceWorker.register("sw.js", { type: "module" }) // it imports media.js
     .then(() => setOfflineState("ready"))
     .catch((err) => {
       console.warn("Service worker failed:", err);

@@ -81,7 +81,7 @@ function jobCard(job, position = {}) {
     <div class="job-controls">
       <button class="chip" data-action="${job.paused ? "resume" : "pause"}">${job.paused ? "Resume" : "Pause"}</button>
       ${several && running ? `<button class="chip" data-action="skip" ${running.skip || job.cancelled ? "disabled" : ""}>Skip image</button>` : ""}
-      <button class="chip danger" data-action="cancel" ${job.cancelled ? "disabled" : ""}>${several ? "Cancel all" : "Cancel"}</button>
+      <button class="chip danger" data-action="cancel" ${job.cancelled ? "disabled" : ""}>Cancel</button>
       <span class="spacer"></span>
       <button class="icon-btn" data-action="up" aria-label="Run ${name} earlier" ${position.first ? "disabled" : ""}>↑</button>
       <button class="icon-btn" data-action="down" aria-label="Run ${name} later" ${position.last ? "disabled" : ""}>↓</button>
@@ -117,6 +117,34 @@ function render() {
   $("#finished-head").hidden = !finished.length;
   $("#finished-full").hidden = finished.length < MAX_FINISHED; // the PC drops the oldest beyond that
   $("#tasks-empty").hidden = jobs.length > 0;
+  // Greyed out rather than hidden when there's nothing to do, so the buttons never move.
+  const open = queue.filter((j) => !j.cancelled);
+  $("#queue-bar").hidden = !open.length;
+  $("#pause-all").disabled = !open.some((j) => !j.paused);
+  $("#resume-all").disabled = !open.some((j) => j.paused);
+  $("#cancel-all").disabled = !open.length;
+}
+
+/** Pause, resume or cancel every task in the queue. Waiting ones first, the running one last: otherwise the PC
+ * would start the next task in between. Resuming goes in the order they run. */
+async function actAll(action, btn) {
+  const open = jobs.filter((j) => !isFinished(j) && !j.cancelled); // newest first: the running one comes last
+  const todo = open.filter((j) => (action === "pause" ? !j.paused : action === "resume" ? j.paused : true));
+  if (action === "resume") todo.reverse();
+  if (!todo.length) return;
+  if (action === "cancel" && !confirm(`Cancel all ${todo.length} task${todo.length === 1 ? "" : "s"} in the queue? `
+    + "Images that are already finished stay.")) return;
+  btn.disabled = true;
+  let error = null;
+  for (const job of todo) {
+    try {
+      await api(`api/jobs/${job.id}/${action}`, { method: "POST" });
+    } catch (err) {
+      error ??= err; // a task that finished in between, say: the others still go
+    }
+  }
+  if (error) toast(error.message, "bad");
+  showTasks();
 }
 
 /** Progress and time left change every poll; updating them in place keeps buttons tappable. */
@@ -333,6 +361,10 @@ export function initTasks() {
     thumb.classList.add("gone");
     thumb.setAttribute("aria-label", `${thumb.getAttribute("aria-label")}, deleted on the PC`);
   }, true); // error events don't bubble: caught on the way down
+  $("#queue-bar").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-all]");
+    if (btn) actAll(btn.dataset.all, btn);
+  });
   $("#clear-finished").addEventListener("click", async () => {
     try {
       await api("api/jobs", { method: "DELETE" });

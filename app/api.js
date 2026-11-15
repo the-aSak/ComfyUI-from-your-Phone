@@ -135,15 +135,7 @@ export function splitPath(path) {
   return { name, folder: parts.join("/") };
 }
 
-// v: the job an output belongs to. ComfyUI starts reusing file names once its output folder is emptied;
-// the job id keeps every picture's address unique.
-const version = (img) => (img.v ? `&v=${encodeURIComponent(img.v)}` : "");
-
-export const thumbUrl = (img, size = 512) =>
-  `api/thumb?size=${size}&type=${img.type === "input" ? "input" : "output"}&filename=${encodeURIComponent(img.filename)}&subfolder=${encodeURIComponent(img.subfolder ?? "")}${version(img)}`;
-
-export const isVideo = (img) => /\.(mp4|webm|mov|mkv)$/i.test(img.filename);
-export const isAudio = (img) => /\.(mp3|wav|flac|ogg|opus|m4a)$/i.test(img.filename);
+export { isAudio, isVideo, originalUrl, thumbUrl } from "./media.js"; // shared with sw.js
 
 // Audio has no picture: every clip gets this one (a note on a plain tile) as its preview.
 export const AUDIO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#2a2d3a"/>`
@@ -167,6 +159,3 @@ export function describeFile(name) {
 
 /** "video/a.mp4 [output]" -> "a.mp4 · output/video" */
 export const fileLabel = (name) => Object.values(describeFile(name)).join(" · ");
-
-export const originalUrl = (img) =>
-  `api/original?type=${img.type === "input" ? "input" : "output"}&filename=${encodeURIComponent(img.filename)}&subfolder=${encodeURIComponent(img.subfolder ?? "")}${version(img)}`;

@@ -1,8 +1,7 @@
 // Gallery: copies of finished images kept on the phone (IndexedDB), so they also show without the PC.
 import PhotoSwipe from "./vendor/photoswipe.esm.min.js";
-import { $, api, AUDIO_SVG, audioThumb, closeOnBack, esc, fileLabel, fileRef, isAudio, isoDate, isoDateTime, isVideo, originalUrl, setting, thumbUrl, toast } from "./api.js";
-
-const COPY_SIZE = 8192; // full-size WebP (up to 8192 px a side): ~1 MB instead of a ~20 MB PNG
+import { $, api, AUDIO_SVG, audioThumb, closeOnBack, esc, fileLabel, fileRef, isAudio, isoDate, isoDateTime, isVideo, originalUrl, setting, toast } from "./api.js";
+import { copyUrls, PREFETCH } from "./media.js";
 
 // ---------- storage ----------
 const dbReady = new Promise((resolve, reject) => {
@@ -84,12 +83,10 @@ async function copyImage({ key, job, run, img }, detailsByJob) {
   }
   const video = isVideo(img);
   const audio = isAudio(img);
-  const src = { ...img, v: job.id };
-  // Videos and audio are kept as they are (a few MB); images as a full-size WebP.
+  const urls = copyUrls({ ...img, v: job.id });
   const [thumb, full, { details, values, runs, recipe }, poster] = await Promise.all([
-    audio ? new Blob([AUDIO_SVG], { type: "image/svg+xml" }) : fetchBlob(thumbUrl(src)),
-    fetchBlob(video || audio ? originalUrl(src) : thumbUrl(src, COPY_SIZE)), detailsByJob.get(job.id),
-    video ? fetchBlob(thumbUrl(src, 1600)) : null]);
+    urls.thumb ? fetchBlob(urls.thumb) : new Blob([AUDIO_SVG], { type: "image/svg+xml" }),
+    fetchBlob(urls.full), detailsByJob.get(job.id), urls.poster ? fetchBlob(urls.poster) : null]);
   let width, height, length;
   if (video || audio) {
     ({ width, height, length } = await mediaInfo(full, audio ? "audio" : "video"));
@@ -126,10 +123,29 @@ async function copyImage({ key, job, run, img }, detailsByJob) {
 
 const outputs = (job) => job.runs.flatMap((run) => run.outputs.map((img, i) => ({ key: `${job.id}:${run.index}:${i}`, job, run, img })));
 
+// sw.js fetches new copies before the notification, so they're here when the app opens; it needs the Settings
+// switch for that, which it can't read itself. Turned off: what it fetched is dropped.
+let told;
+function tellWorker(copy) {
+  if (copy === told || !("caches" in self)) return;
+  told = copy;
+  (copy === "off" ? caches.delete(PREFETCH) : Promise.resolve())
+    .then(() => caches.open(PREFETCH))
+    .then((cache) => cache.put(new URL("copy-setting", location.href), new Response(JSON.stringify(copy))))
+    .catch(() => (told = undefined)); // tried again with the next job list
+}
+
+/** Frees what sw.js fetched for an image, once the gallery has it (or can't use it). */
+const dropPrefetched = (item) => caches.open(PREFETCH)
+  .then((cache) => Promise.all(Object.values(copyUrls({ ...item.img, v: item.job.id })).filter(Boolean)
+    .map((url) => cache.delete(new URL(url, location.href)))))
+  .catch(() => {});
+
 /** Copies images of finished runs that aren't on the phone yet, unless turned off in Settings. Turned on
  * again, only those finished since then (older ones are added by hand from Tasks). Called with every job list. */
 export async function syncImages(jobs) {
   const copy = setting("copyImages"); // null: on (the default), "off", or when it was turned on again
+  tellWorker(copy);
   if (copy === "off") return;
   const since = Number(copy ?? 0) / 1000;
   await loaded;
@@ -160,18 +176,21 @@ async function copyNew(todo) {
     }
     try {
       await copyImage(item, detailsByJob);
+      dropPrefetched(item);
     } catch (err) {
       // Only a failed connection means "try again later" (fetch throws TypeError). Anything else would fail
       // the same way next time, after downloading the whole file again, and hold up the older images.
       if (err instanceof TypeError) break; // offline or PC asleep: try again with the next job list
       if (err.name === "QuotaExceededError") {
         noRoom = true;
+        dropPrefetched(item);
         return toast("No room on this phone for more gallery copies. Free up space, then open the app again.", "bad");
       }
       const tries = (attempts.get(item.key) ?? 0) + 1;
       attempts.set(item.key, tries);
       if (err.status >= 500 && tries < 3) continue; // a hiccup on the PC: try again with the next job list
       failed.add(item.key);
+      dropPrefetched(item);
       console.warn("Couldn't copy", item.img.filename, err);
       // A file this phone can't read (a ProRes video, say): not tried again, also after a restart, as if
       // deleted here (Tasks can still add it by hand). A missing one (404) needs no word.

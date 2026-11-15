@@ -2,7 +2,7 @@
 import { $, api, audioThumb, describeFile, fileLabel, fileRef, h, keyboardOpen, originalUrl, splitPath, thumbUrl, toast } from "./api.js";
 import { paintMask } from "./mask.js";
 import { pick } from "./picker.js";
-import { fieldMenu } from "./prompts.js";
+import { fieldMenu, snippetChips } from "./prompts.js";
 import { enableDrag, moveItem } from "./reorder.js";
 import { showTasks } from "./tasks.js";
 
@@ -16,6 +16,10 @@ const specCache = new Map(); // class_type -> object_info inputs
 let state = null; // { wf, values, touched, edited, count, saveTimer, dirty, uploading }
 
 const changedValues = () => Object.fromEntries([...state.touched].map((k) => [k, state.values[k]]));
+
+// Text fields grow to 40 % of the window. The keyboard shrinks the window: they shrink with it, so the
+// buttons below a field stay in sight while typing.
+addEventListener("resize", () => document.querySelectorAll("#field-list textarea").forEach((ta) => ta.grow?.()));
 
 async function loadSpecs(classes) {
   await Promise.all([...new Set(classes)].filter((c) => !specCache.has(c)).map(async (c) => {
@@ -357,6 +361,7 @@ function control(field, value, prompt, loraOptions) {
         onChange(ta.value);
       });
       requestAnimationFrame(grow);
+      ta.grow = grow; // again when the keyboard opens or closes (see regrow)
       return ta;
     }
     case "string": {
@@ -373,6 +378,7 @@ function control(field, value, prompt, loraOptions) {
         onChange(ta.value);
       });
       requestAnimationFrame(grow);
+      ta.grow = grow;
       return ta;
     }
     case "int":
@@ -640,7 +646,7 @@ function renderFields(loraOptions) {
         h("span", { className: "order-btns" },
           h("button", { className: "icon-btn up", "aria-label": `Move ${f.label} up`, textContent: "↑", onclick: () => moveItem(li, -1, saveOrder) }),
           h("button", { className: "icon-btn down", "aria-label": `Move ${f.label} down`, textContent: "↓", onclick: () => moveItem(li, 1, saveOrder) }))),
-      ctl && h("div", { className: "field-body" }, ctl));
+      ctl && h("div", { className: "field-body" }, ctl, f.kind === "text" || f.kind === "string" ? snippetChips(ctl) : null));
     li.dataset.key = keyOf(f);
     li.dataset.node = f.node;
     return li;
