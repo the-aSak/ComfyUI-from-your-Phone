@@ -24,13 +24,21 @@ MAX_TEXT = 50_000
 MAX_MASK = 4_000_000  # PNG data URL of a painted mask
 MASK_PREFIX = "data:image/png;base64,"
 MAX_COUNT = 100
-MAX_JOBS = 100
+MAX_JOBS = 200
 LORA_KEY = re.compile(r"^lora_\d+$")
 FINISHED = ("done", "error", "cancelled")
 # Bulky, not needed by the often-polled job list. "values" can hold painted masks (MBs); the gallery and
 # "Use again" get them once per job from get().
 HIDDEN = ("base", "workflow", "details", "values", "recipe")
+PROMPT_PEEK = 120  # characters of a waiting job's first text, so that similar jobs in the queue can be told apart
 log = logging.getLogger("comfy-phone")
+
+
+def prompt_peek(job):
+    """The start of the job's first shared text (its prompt, usually), on one line; "" without one."""
+    text = next((d["value"] for d in job.get("details", []) if d["kind"] in ("text", "string") and "bypassed" not in d
+                 and isinstance(d["value"], str) and d["value"].strip()), "")  # "bypassed": a node's on/off, not a text
+    return " ".join(text.split())[:PROMPT_PEEK]
 
 
 def _is_number(v):
@@ -480,7 +488,8 @@ class JobQueue:
             if run.get("texts") and not run.get("outputs"):  # text only (an LLM, say): the card shows its start
                 out["peek"] = [{"label": t["label"], "text": t["text"][:PEEK]} for t in run["texts"]]
             return out
-        return [dict({k: v for k, v in job.items() if k not in HIDDEN}, eta=eta.get(job["id"]), runs=[
+        return [dict({k: v for k, v in job.items() if k not in HIDDEN}, eta=eta.get(job["id"]),
+                     **({} if is_finished(job) else {"prompt_peek": prompt_peek(job)}), runs=[
             dict(slim(run), progress=self.progress.get(run["prompt_id"]),
                  preview=self.previews.get(run["prompt_id"], {}).get("version"),
                  texts=collect_texts(self.shown.get(run["prompt_id"], {}), job.get("base", {}), job.get("text_choice")))
@@ -554,17 +563,17 @@ class JobQueue:
         running["skip"] = True  # the worker stops it within a second
         self._save()
 
-    def move(self, job_id, by):
-        """Moves an unfinished job by one place among the unfinished ones (-1 = runs earlier)."""
-        job = self._find(job_id)
-        waiting = [j for j in self.jobs if not is_finished(j)]
-        if job not in waiting:
-            raise ValueError("this job has already finished")
-        target = waiting.index(job) + by
-        if 0 <= target < len(waiting):
-            a, b = self.jobs.index(job), self.jobs.index(waiting[target])
-            self.jobs[a], self.jobs[b] = self.jobs[b], self.jobs[a]
-            self._save()
+    def set_order(self, ids):
+        """Puts the unfinished jobs in the order the phone shows them (ids: the first runs first). Ids of jobs
+        that finished meanwhile are skipped; jobs added meanwhile follow, in their order. Finished ones stay put."""
+        if not isinstance(ids, list) or len(ids) > 10000 or not all(isinstance(i, str) for i in ids):
+            raise ValueError("ids must be a list of job ids")
+        slots = [i for i, j in enumerate(self.jobs) if not is_finished(j)]
+        waiting = {self.jobs[i]["id"]: self.jobs[i] for i in slots}
+        ordered = [waiting.pop(i) for i in dict.fromkeys(ids) if i in waiting] + list(waiting.values())
+        for slot, job in zip(slots, ordered):
+            self.jobs[slot] = job
+        self._save()
 
     def remove(self, job_id=None):
         """Removes one finished job from the list, or all of them. Images stay on the PC and the phone."""

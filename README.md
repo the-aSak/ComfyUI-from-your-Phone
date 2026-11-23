@@ -27,6 +27,8 @@ no subscription. Your images go from your PC to your phone and nowhere else.
   made with. Swipe through them, save them, share them.
 - **Prompts & snippets.** Keep your favourite prompts and building blocks in a library and drop them into any
   text field.
+- **The same app on the PC.** **File → Phone app** opens it in a browser tab, with everything it can do. Queue
+  images there, and they land in your phone's gallery as they finish.
 
 It is a ComfyUI custom node with the phone app built in. Nothing else to install on the PC.
 
@@ -35,9 +37,14 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
 
 **On the PC**
 - **File → Share to phone** sends the open workflow to the phone, saved or not. A dialog lists every setting of
-  every node; you tick the ones the phone may change. Prompts, seeds, sizes, models and LoRAs come pre-ticked.
+  every node, in the order of your canvas groups; you tick the ones the phone may change. Prompts, seeds, sizes,
+  models and LoRAs come pre-ticked, and so does whatever you shared before on the same kind of node.
 - Also: widgets you exposed on a subgraph, notes on the canvas, on/off (bypass) switches for single nodes, also for
   nodes bypassed on the PC (they start off on the phone), and which text outputs the phone shows, in your order.
+- **File → Phone app** opens the phone app in a browser tab on the PC, with the same functions as on the phone:
+  handy for editing prompts with a keyboard. Changes reach your phones like those made on another phone, tasks
+  queued there show up in the phone's Tasks, and their images are copied to the phone's gallery as they finish.
+  The PC tab has a gallery of its own, and its own theme and accent.
 - Sharing the same workflow again updates it on the phone and keeps what you set there. Under a new name it
   becomes a second workflow on the phone (the dialog asks whether to remove the old one).
 
@@ -53,17 +60,20 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
 
 **Tasks**
 - Progress, time left, a live preview. Pause, resume, skip an image, cancel, reorder; or pause, resume and cancel
-  the whole queue at once.
+  the whole queue at once. A waiting task shows the start of its prompt; tap it for all its settings.
 - Text results (an LLM's answer, say) with Copy, Share and Save as prompt.
 
 **Gallery**
-- Images, videos and audio, viewable without the PC. Swipe and pinch-zoom.
-- The settings each image was made with: its real seed, its roll of a dynamic prompt.
+- Images, videos and audio, viewable without the PC. Swipe and pinch-zoom. Sort by date, file name, type, size,
+  workflow or resolution.
+- The settings each image was made with: its real seed, its roll of a dynamic prompt. Drag the panel to the height
+  you like; the image moves up above it.
 - **Use again** turns an image's settings into a new workflow, even after the workflow it came from was deleted.
 - Save to the phone or share, as a small WebP or as the original file from the PC.
 
 **Prompts & snippets**
-- A library on the phone, backed up to the PC and shared between your devices. Search, reorder.
+- A library on the phone, backed up to the PC and shared between your devices. Search, reorder, sort into
+  categories (prompts and snippets each have their own).
 - On every text field: the ☰ menu saves or loads a prompt; below the field, "Add snippet" keeps the marked text
   and "Insert snippets…" puts snippets in at the cursor.
 
@@ -156,7 +166,7 @@ phone, open it, change the prompt and tap **Generate**.
 ## How it works
 
 **The queue.** Tapping Generate hands the task to the PC, which works through it image by image. The phone only
-looks in. The newest 100 finished tasks stay listed; older ones drop off, while their images stay in the gallery
+looks in. The newest 200 finished tasks stay listed; older ones drop off, while their images stay in the gallery
 and on the PC.
 
 **The gallery keeps copies.** While the app is open, each new result is copied to the phone, including those
@@ -223,7 +233,8 @@ you want to keep. Uninstalling the app, or clearing Chrome's data for the PC's a
 - **A task fails.** The app shows ComfyUI's error. Usually it's what would fail on the PC too: a missing model,
   LoRA, custom node or input image.
 - **The gallery stays empty.** The workflow needs a save node (see *Before you start*), and copying must be on
-  in Settings (⚙). Images made in ComfyUI on the PC itself don't come to the phone; only tasks from the phone do.
+  in Settings (⚙). Images made in ComfyUI's own interface don't come to the phone; only tasks from the app do (on the
+  phone, or in File → Phone app on the PC).
 
 ## Updating
 
@@ -263,7 +274,7 @@ updates the next time you open it. Your data in `data/` stays.
 - **Only tasks from the phone** reach the gallery, not what you generate in ComfyUI on the PC.
 - **Copies from Use again of a deleted workflow** carry no drawing of the canvas. Their PNGs still hold the
   workflow, but ComfyUI lays its nodes out in a plain grid.
-- **Only the newest 100 finished tasks** stay in the list. The gallery keeps everything until you delete it.
+- **Only the newest 200 finished tasks** stay in the list. The gallery keeps everything until you delete it.
 
 ## Tested with
 

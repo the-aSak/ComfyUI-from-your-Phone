@@ -1,15 +1,15 @@
 // The Prompts tab (prompts and snippets) and the ☰ menu on text fields that saves and uses them.
-import { $, closeOnBack, h, isoDateTime, setSetting, setting, toast } from "./api.js";
-import { addEntry, deleteEntry, editEntry, onLibraryChange, reorder, syncLibrary, syncState, visible } from "./library.js";
+import { $, closeOnBack, h, isoDateTime, openMenu, setSetting, setting, toast } from "./api.js";
+import { addEntry, byCategory, deleteEntry, editEntry, moveEntry, onLibraryChange, reorder, syncLibrary, syncState, visible } from "./library.js";
 import { pick } from "./picker.js";
-import { enableDrag, moveItem } from "./reorder.js";
+import { enableReorder, keepingFocus, orderButtons } from "./reorder.js";
 
 let kind = "prompt"; // the list shown: "prompt" or "snippet"
 let open = null; // id of the expanded entry
 let editing = null; // id being edited, "new", or null
 // What the open editor holds, kept as it is typed: a redraw (typing a search, tapping another entry) builds the
 // editor again from this, not from the saved entry. key: the id being edited, or "new".
-let draft = null; // { key, entry, kind, name, text }
+let draft = null; // { key, entry, kind, name, text, category }
 
 // Cut by characters, never inside an emoji (whose half the PC can't store).
 const firstWords = (text) => [...text.trim().split(/\s+/).slice(0, 6).join(" ")].slice(0, 60).join("");
@@ -18,10 +18,14 @@ const nameOf = (e) => e.name || firstWords(e.text) || "(empty)";
 // ---------- the tab ----------
 /** Stores the draft (a new entry or the edited one) and closes the editor. */
 function storeDraft() {
-  const { entry, kind: type, text } = draft;
+  const { entry, kind: type, text, category } = draft;
   const name = type === "prompt" ? draft.name.trim() : "";
-  if (entry) editEntry(entry.id, { kind: type, name, text });
-  else addEntry(type, text, name);
+  if (entry) {
+    if (entry.kind !== type || entry.name !== name || entry.text !== text) editEntry(entry.id, { kind: type, name, text });
+    // Only a real change moves it: a deleted category (or one of the other kind) shows as "No category" already.
+    const shown = visible(`${type}-category`).some((c) => c.id === entry.category) ? entry.category : "";
+    if (category !== shown) moveEntry(entry.id, category);
+  } else addEntry(type, text, name, category);
   kind = type;
   editing = draft = null;
 }
@@ -30,7 +34,8 @@ function storeDraft() {
 // stray swipe), so no typing is lost. A new one without a name is named by its first words, as on Save.
 function keepDraft() {
   const d = draft?.key === editing ? draft : null;
-  if (!d?.text.trim() || (d.entry && d.text === d.entry.text && d.name.trim() === d.entry.name && d.kind === d.entry.kind)) {
+  if (!d?.text.trim() || (d.entry && d.text === d.entry.text && d.name.trim() === d.entry.name && d.kind === d.entry.kind
+    && d.category === (d.entry.category || ""))) {
     draft = null; // closed already, nothing typed, or nothing changed
     return;
   }
@@ -40,25 +45,48 @@ function keepDraft() {
 
 function editor(entry) {
   const key = entry?.id ?? "new";
-  if (draft?.key !== key) draft = { key, entry, kind: entry?.kind ?? kind, name: entry?.name ?? "", text: entry?.text ?? "" };
+  if (draft?.key !== key) {
+    draft = { key, entry, kind: entry?.kind ?? kind, name: entry?.name ?? "", text: entry?.text ?? "", category: entry?.category || "" };
+  }
   const d = draft;
   const nameInput = h("input", { type: "text", value: d.name, placeholder: "Name (optional)", maxLength: 200,
     oninput: () => (d.name = nameInput.value) });
-  const text = h("textarea", { rows: 5, maxLength: 50000, value: d.text, placeholder: kind === "prompt" ? "Prompt" : "Snippet",
-    oninput: () => (d.text = text.value) });
+  const text = h("textarea", { rows: 5, maxLength: 50000, value: d.text, oninput: () => (d.text = text.value) });
+  // The categories of the chosen kind (prompts and snippets have their own), and a new one made right here.
+  const NEW = "#new"; // never an id (ids are letters, digits and dashes)
+  const catSelect = h("select", { "aria-label": "Category", onchange: () => {
+    if (catSelect.value !== NEW) return void (d.category = catSelect.value);
+    const name = prompt(`Name of the new ${d.kind} category`)?.trim();
+    if (name) d.category = addEntry(`${d.kind}-category`, "", name); // the open editor stays (render waits for it)
+    fillCategories();
+  } });
+  const fillCategories = () => {
+    const cats = visible(`${d.kind}-category`);
+    catSelect.replaceChildren(h("option", { value: "", textContent: "No category" }),
+      ...cats.map((c) => h("option", { value: c.id, textContent: c.name })),
+      h("option", { value: NEW, textContent: "+ New category…" }));
+    d.category = cats.some((c) => c.id === d.category) ? d.category : "";
+    catSelect.value = d.category;
+  };
+  // What follows the kind chosen here: the name (a snippet's text is its name), the placeholder, the categories.
+  const showKind = () => {
+    nameInput.hidden = d.kind === "snippet";
+    text.placeholder = d.kind === "prompt" ? "Prompt" : "Snippet";
+    fillCategories();
+  };
   const segs = ["prompt", "snippet"].map((k) => h("button", { className: "seg", textContent: k === "prompt" ? "Prompt" : "Snippet",
     "aria-pressed": String(k === d.kind), onclick: () => {
       d.kind = k;
       segs.forEach((s, i) => s.setAttribute("aria-pressed", String(["prompt", "snippet"][i] === d.kind)));
-      nameInput.hidden = d.kind === "snippet"; // a snippet's text is its name
+      showKind();
     } }));
-  nameInput.hidden = d.kind === "snippet";
+  showKind();
   const save = () => {
     if (!d.text.trim()) return toast("The text is empty", "bad");
     storeDraft();
     render();
   };
-  return h("div", { className: "prompt-edit" }, nameInput, text,
+  return h("div", { className: "prompt-edit" }, nameInput, text, catSelect,
     h("div", { className: "prompt-actions" },
       h("div", { className: "segmented", role: "group", "aria-label": "Type" }, ...segs),
       h("span", { className: "spacer" }),
@@ -81,9 +109,7 @@ function item(e) {
   li.append(
     h("span", { className: "drag", "aria-hidden": "true", textContent: "⠿" }),
     h("button", { className: "prompt-main", "aria-expanded": String(open === e.id), onclick: () => { open = open === e.id ? null : e.id; render(); } }, ...body),
-    h("span", { className: "order-btns" },
-      h("button", { className: "icon-btn up", "aria-label": "Move up", textContent: "↑", onclick: () => moveItem(li, -1, saveOrder) }),
-      h("button", { className: "icon-btn down", "aria-label": "Move down", textContent: "↓", onclick: () => moveItem(li, 1, saveOrder) })));
+    orderButtons(nameOf(e)));
   if (open === e.id) {
     li.append(h("div", { className: "prompt-actions" },
       h("button", { className: "chip", textContent: "Edit", onclick: () => { keepDraft(); editing = e.id; render(); } }),
@@ -96,7 +122,63 @@ function item(e) {
   return li;
 }
 
-const saveOrder = () => reorder([...$("#prompt-list").children].map((li) => li.dataset.id).filter(Boolean));
+const ids = (list) => [...list.children].map((li) => li.dataset.id).filter(Boolean);
+// The new order of what is shown, put into the places these had among all: a search hides some, and those keep
+// their places (Audit 11 #10). all: every id of that list, in order.
+const inPlaces = (all, shown) => {
+  const moved = new Set(shown);
+  let i = 0;
+  return all.map((id) => (moved.has(id) ? shown[i++] : id));
+};
+// Every entry of a category ("" or null: none, or a deleted one), in order, whatever the search.
+const allIn = (categoryId) => byCategory(kind).find((g) => (g.category?.id ?? "") === (categoryId || ""))?.entries.map((e) => e.id) ?? [];
+const noun = () => (kind === "prompt" ? "prompt" : "snippet");
+
+/** A category's heading (or "No category"), with its entries in a list of their own. Without any categories: just
+ * the list, as before there were any. Reordering moves categories by their heading, entries within theirs. */
+function section({ category, entries }, withHeads) {
+  const sub = h("ul", { className: "list prompt-sublist" }, ...entries.map(item));
+  // Dragged into another category's list (or moved past its first or last place by ↑ ↓): it takes that category.
+  enableReorder(sub, () => reorder(inPlaces(allIn(category?.id), ids(sub))), {
+    lists: () => [...$("#prompt-list").querySelectorAll(".prompt-sublist")],
+    onCross: (li, to) => {
+      const target = to.closest(".prompt-section").dataset.id ?? "";
+      moveEntry(li.dataset.id, target);
+      reorder(inPlaces(allIn(target), ids(to)));
+    },
+  });
+  const li = h("li", { className: "prompt-section" });
+  if (category) li.dataset.id = category.id;
+  if (withHeads) {
+    const count = h("span", { className: "item-meta", textContent: String(entries.length) });
+    li.append(category
+      ? h("div", { className: "section-head prompt-section-head" },
+        h("span", { className: "drag", "aria-hidden": "true", textContent: "⠿" }),
+        h("button", { className: "prompt-cat", "aria-haspopup": "menu", textContent: category.name, onclick: (e) => categoryMenu(e.currentTarget, category) }),
+        count, orderButtons(category.name))
+      : h("div", { className: "section-head prompt-section-head" }, h("h3", { textContent: "No category" }), count));
+    if (!entries.length) sub.append(h("li", { className: "item-meta", textContent: `No ${noun()}s in it yet.` }));
+  }
+  li.append(sub);
+  return li;
+}
+
+let closeCategoryMenu = null;
+function categoryMenu(btn, category) {
+  if (closeCategoryMenu) return closeCategoryMenu();
+  const count = visible(kind).filter((e) => e.category === category.id).length;
+  closeCategoryMenu = openMenu(btn, [
+    { label: "Rename", run: () => {
+      const name = prompt("Name of the category", category.name)?.trim();
+      if (name && name !== category.name) editEntry(category.id, { name: [...name].slice(0, 200).join("") });
+    } },
+    { label: "Delete", hint: `its ${noun()}s stay, without a category`, run: () => {
+      if (confirm(`Delete the category "${category.name}"? Its ${count} ${noun()}${count === 1 ? " stays" : "s stay"}, without a category.`)) {
+        deleteEntry(category.id);
+      }
+    } },
+  ], () => (closeCategoryMenu = null));
+}
 
 function render() {
   if ($("#view-prompts").hidden) return;
@@ -104,10 +186,18 @@ function render() {
   const terms = $("#prompt-search").value.toLowerCase().split(/\s+/).filter(Boolean);
   const all = visible(kind);
   const shown = all.filter((e) => terms.every((t) => `${e.name} ${e.text}`.toLowerCase().includes(t)));
+  const groups = byCategory(kind, shown);
+  const withHeads = groups.length > 1; // there are categories
+  // Searching: only where something matches. Otherwise every category, empty ones too; "No category" when it has any,
+  // and while reordering (to move entries back into it).
   const list = $("#prompt-list");
-  list.replaceChildren(...(editing === "new" ? [h("li", { className: "prompt-item" }, editor(null))] : []), ...shown.map(item));
-  $("#prompt-reorder").hidden = all.length < 2 || terms.length > 0;
-  $("#prompt-empty").hidden = shown.length > 0 || editing === "new";
+  const reordering = list.classList.contains("reordering");
+  const sections = groups.filter((g) => (!terms.length && (g.category || reordering)) || g.entries.length || !withHeads);
+  keepingFocus(() => list.replaceChildren(...(editing === "new" ? [h("li", { className: "prompt-item" }, editor(null))] : []),
+    ...sections.map((g) => section(g, withHeads))));
+  // While reordering "Done" stays, also when something is typed into the search (the user's wish after Audit 11).
+  $("#prompt-reorder").hidden = !reordering && ((all.length < 2 && groups.length < 3) || terms.length > 0);
+  $("#prompt-empty").hidden = shown.length > 0 || editing === "new" || (withHeads && !terms.length);
   $("#prompt-empty").textContent = all.length ? "No matches."
     : kind === "prompt" ? "No prompts yet. Tap + New, or save one from a text field (☰)."
       : "No snippets yet. Tap + New, or mark text in a workflow's field and tap Add snippet.";
@@ -131,7 +221,12 @@ export function leavePrompts() {
 
 export function initPrompts() {
   onLibraryChange(() => editing === null && render()); // an edit in progress isn't thrown away
-  enableDrag($("#prompt-list"), saveOrder);
+  // The categories' order (each category's entries reorder in their own list, see section).
+  enableReorder($("#prompt-list"), () => reorder(inPlaces(visible(`${kind}-category`).map((c) => c.id), ids($("#prompt-list")))));
+  $("#prompt-new-category").addEventListener("click", () => {
+    const name = prompt(`Name of the new ${noun()} category`)?.trim();
+    if (name) addEntry(`${kind}-category`, "", [...name].slice(0, 200).join(""));
+  });
   $("#prompt-kind").addEventListener("click", (e) => {
     const k = e.target.closest(".seg")?.dataset.kind;
     if (!k || k === kind) return;
@@ -151,37 +246,24 @@ export function initPrompts() {
   $("#prompt-reorder").addEventListener("click", () => {
     const on = $("#prompt-list").classList.toggle("reordering");
     $("#prompt-reorder").textContent = on ? "Done" : "Reorder";
+    render(); // shows "No category" even when empty, to move entries back into it
   });
 }
 
 // ---------- the ☰ menu on a text field ----------
-function openMenu(anchor, items, onClose) {
-  const close = () => {
-    menu.remove();
-    document.removeEventListener("pointerdown", outside, true);
-    window.removeEventListener("hashchange", close); // Back or another tab: the menu goes too
-    onClose();
-  };
-  window.addEventListener("hashchange", close);
-  const outside = (e) => !menu.contains(e.target) && e.target !== anchor && close();
-  const menu = h("div", { className: "menu", role: "menu" }, ...items.map((it) =>
-    h("button", { className: "menu-item", role: "menuitem", onclick: () => { close(); it.run(); } },
-      h("span", { textContent: it.label }), it.hint ? h("small", { textContent: it.hint }) : "")));
-  // Keeps the text field's keyboard and selection while the menu is used.
-  menu.addEventListener("pointerdown", (e) => e.preventDefault());
-  const r = anchor.getBoundingClientRect();
-  menu.style.top = `${r.bottom + window.scrollY + 4}px`;
-  menu.style.right = `${document.documentElement.clientWidth - r.right}px`;
-  document.body.append(menu);
-  document.addEventListener("pointerdown", outside, true);
-  return close;
-}
-
 const describePrompt = (e) => ({ name: nameOf(e), folder: e.text.replace(/\s+/g, " ").slice(0, 140) });
 
-/** Snippets to tick in the order they should go in (numbered, with a live preview). Resolves with the
- * text to insert, joined by the separator when there are several, or undefined when closed. */
-function pickSnippets(list) {
+/** A kind's entries in the order of their categories, and the heading each goes under (null without categories). */
+function grouped(k) {
+  const groups = byCategory(k);
+  const withHeads = groups.length > 1;
+  const heading = new Map(groups.flatMap((g) => g.entries.map((e) => [e.id, withHeads ? g.category?.name ?? "No category" : null])));
+  return { list: groups.flatMap((g) => g.entries), heading: (e) => heading.get(e.id) };
+}
+
+/** Snippets to tick in the order they should go in (numbered, with a live preview), under their categories'
+ * headings. Resolves with the text to insert, joined by the separator when there are several, or undefined. */
+function pickSnippets(list, heading) {
   return new Promise((resolve) => {
     const order = []; // ids, in the order they were tapped
     let sep = setting("snippetSeparator", ", ");
@@ -199,16 +281,20 @@ function pickSnippets(list) {
     const release = closeOnBack(() => close(undefined, true));
     const render = () => {
       const terms = search.value.toLowerCase().split(/\s+/).filter(Boolean);
-      ul.replaceChildren(...list.filter((e) => terms.every((t) => e.text.toLowerCase().includes(t))).map((e) => {
+      let last;
+      ul.replaceChildren(...list.filter((e) => terms.every((t) => e.text.toLowerCase().includes(t))).flatMap((e) => {
         const n = order.indexOf(e.id) + 1;
-        return h("li", {}, h("button", { className: "picker-option snippet-option", "aria-pressed": String(n > 0),
+        const g = heading(e);
+        const head = g && g !== last ? [h("li", { className: "picker-group", role: "presentation", textContent: g })] : [];
+        last = g;
+        return [...head, h("li", {}, h("button", { className: "picker-option snippet-option", "aria-pressed": String(n > 0),
           onclick: () => {
             if (n) order.splice(n - 1, 1); // untick: the ones after move up a number
             else order.push(e.id);
             render();
           } },
         h("span", { className: "order-badge", textContent: n || "" }),
-        h("span", { className: "picker-name", textContent: e.text.replace(/\s+/g, " ") })));
+        h("span", { className: "picker-name", textContent: e.text.replace(/\s+/g, " ") })))];
       }));
       if (!ul.children.length) ul.append(h("li", { className: "empty", textContent: "No matches" }));
       preview.textContent = order.length ? joined() : "Tap snippets in the order they should go in.";
@@ -264,10 +350,10 @@ export function fieldMenu(field, label) {
         saveAsPrompt(field.value);
       } },
       { label: "Load prompt…", hint: "replaces the text in this field", run: async () => {
-        const list = visible("prompt");
+        const { list, heading } = grouped("prompt");
         if (!list.length) return toast("No prompts saved yet", "bad");
         field.blur(); // closes the keyboard, which would push the top of the list out of sight
-        const chosen = await pick("Load prompt", list, null, describePrompt, false); // keyboard only when tapping search
+        const chosen = await pick("Load prompt", list, null, describePrompt, false, null, heading); // keyboard only when tapping search
         if (!chosen) return;
         if (field.value.trim() && field.value !== chosen.text && !confirm("Replace the text in this field with the prompt?")) return;
         setText(field, chosen.text);
@@ -283,17 +369,17 @@ export function snippetChips(field) {
   const add = h("button", { className: "chip", textContent: "Add snippet", onclick: () => {
     // Exactly as marked, spaces included: a snippet is inserted as it was saved.
     const marked = field.value.slice(field.selectionStart, field.selectionEnd);
-    if (!marked) return;
+    if (!marked.trim()) return; // nothing but spaces: not a snippet
     addEntry("snippet", marked);
     toast("Saved to Snippets", "ok");
   } });
   const insert = h("button", { className: "chip", textContent: "Insert snippets…", onclick: async () => {
-    const list = visible("snippet");
+    const { list, heading } = grouped("snippet");
     if (!list.length) return toast("No snippets saved yet", "bad");
     const start = field.selectionStart ?? field.value.length;
     const end = field.selectionEnd ?? start;
     field.blur(); // closes the keyboard (the cursor position is kept above)
-    const text = await pickSnippets(list);
+    const text = await pickSnippets(list, heading);
     if (text === undefined) return;
     const before = field.value.slice(0, start);
     const after = field.value.slice(end);

@@ -1,19 +1,23 @@
 // Tasks: the phone's queue on the PC, with progress, time left and controls, plus finished jobs.
-import { $, api, audioThumb, closeOnBack, esc, h, isAudio, isVideo, originalUrl, thumbUrl, toast } from "./api.js";
-import { addToGallery, galleryThumb, openInGallery, syncImages } from "./gallery.js";
+import { $, api, audioThumb, closeOnBack, esc, h, isAudio, isoDate, isoDateTime, isVideo, originalUrl, thumbUrl, toast } from "./api.js";
+import { addToGallery, formatValue, galleryThumb, openInGallery, syncImages } from "./gallery.js";
 import { saveAsPrompt } from "./prompts.js";
+import { enableReorder, keepingFocus, orderButtons } from "./reorder.js";
 
 let pollTimer = null;
 let lastSignature = "";
 let generation = 0; // stops a poll that was still waiting for the PC when polling restarted
 let jobs = []; // newest first, as the PC sends them
-const MAX_FINISHED = 100; // MAX_JOBS in jobs.py (tests/test_jobs.py checks they match)
+const MAX_FINISHED = 200; // MAX_JOBS in jobs.py (tests/test_jobs.py checks they match)
 
 // key: the image's name in the gallery
 const outputsOf = (job) => job.runs.flatMap((r) => r.outputs.map((img, i) => ({ ...img, v: job.id, key: `${job.id}:${r.index}:${i}` })));
 const kindOf = (img) => (isVideo(img) ? "video" : isAudio(img) ? "audio" : "image");
 const isFinished = (job) => job.runs.every((r) => ["done", "error", "cancelled"].includes(r.status));
 const isActive = (job) => job.runs.some((r) => r.status === "running" || (r.status === "queued" && !job.paused));
+
+// Today with seconds, so tasks queued in a burst can be told apart; earlier days with the date (ISO, as elsewhere).
+const when = (s) => (isoDate(s * 1000) === isoDate(Date.now()) ? new Date(s * 1000).toTimeString().slice(0, 8) : isoDateTime(s * 1000));
 
 function formatEta(seconds) {
   if (seconds < 60) return "under a minute left";
@@ -67,7 +71,7 @@ function unsavedNote(runs) {
   return `Not saved: ${what}. Add a ${kinds.map((k) => node[k] ?? "save").join(" or ")} node to keep ${total === 1 ? "it" : "them"}.`;
 }
 
-function jobCard(job, position = {}) {
+function jobCard(job) {
   const s = live(job);
   const finished = isFinished(job);
   const images = outputsOf(job);
@@ -82,17 +86,17 @@ function jobCard(job, position = {}) {
       <button class="chip" data-action="${job.paused ? "resume" : "pause"}">${job.paused ? "Resume" : "Pause"}</button>
       ${several && running ? `<button class="chip" data-action="skip" ${running.skip || job.cancelled ? "disabled" : ""}>Skip image</button>` : ""}
       <button class="chip danger" data-action="cancel" ${job.cancelled ? "disabled" : ""}>Cancel</button>
-      <span class="spacer"></span>
-      <button class="icon-btn" data-action="up" aria-label="Run ${name} earlier" ${position.first ? "disabled" : ""}>↑</button>
-      <button class="icon-btn" data-action="down" aria-label="Run ${name} later" ${position.last ? "disabled" : ""}>↓</button>
     </div>`;
   return `
     <li class="card job${job.paused ? " paused" : ""}" data-id="${esc(job.id)}">
       <div class="job-head">
+        ${finished ? "" : `<span class="drag" aria-hidden="true">⠿</span>`}
         <span class="item-title">${name}</span>
-        <span class="item-meta">${new Date(job.created * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-        ${finished ? `<button class="icon-btn" data-action="remove" aria-label="Remove ${name} from the list">✕</button>` : ""}
+        <span class="item-meta">${when(job.created)}</span>
+        ${finished ? `<button class="icon-btn" data-action="remove" aria-label="Remove ${name} from the list">✕</button>`
+          : orderButtons(job.name).outerHTML}
       </div>
+      ${finished ? "" : `<button class="job-peek" aria-label="Settings of ${name}">${esc(job.prompt_peek || "Settings…")}</button>`}
       <div class="progress" role="progressbar" aria-label="${name} progress" aria-valuemin="0"
         aria-valuemax="${job.runs.length}" aria-valuenow="${s.finishedRuns}"><span style="width:${s.pct}%"></span></div>
       <p class="item-meta job-status">${esc(s.text)}</p>
@@ -109,9 +113,12 @@ function jobCard(job, position = {}) {
 }
 
 function render() {
+  if ($("#queue-list .dragging")) return void (lastSignature = ""); // a card being dragged: the next poll draws it all
   const queue = jobs.filter((j) => !isFinished(j)).reverse(); // the order they run in
   const finished = jobs.filter(isFinished).sort((a, b) => b.created - a.created);
-  $("#queue-list").innerHTML = queue.map((j, i) => jobCard(j, { first: i === 0, last: i === queue.length - 1 })).join("");
+  if (queue.length < 2) setQueueReordering(false);
+  $("#queue-reorder").hidden = queue.length < 2;
+  keepingFocus(() => ($("#queue-list").innerHTML = queue.map((j) => jobCard(j)).join("")));
   $("#finished-list").innerHTML = finished.map((j) => jobCard(j)).join("");
   $("#queue-head").hidden = !queue.length;
   $("#finished-head").hidden = !finished.length;
@@ -125,12 +132,31 @@ function render() {
   $("#cancel-all").disabled = !open.length;
 }
 
+function setQueueReordering(on) {
+  $("#queue-list").classList.toggle("reordering", on);
+  $("#queue-reorder").textContent = on ? "Done" : "Reorder";
+}
+
+/** Sends the queue's order as shown (moved by drag or ⤒ ↑ ↓ ⤓); the PC runs the tasks in it. */
+async function saveQueueOrder() {
+  const ids = [...$("#queue-list").children].map((li) => li.dataset.id);
+  try {
+    await api("api/jobs/order", { method: "PUT", body: { ids } });
+  } catch (err) {
+    toast(`Order not saved: ${err.message}`, "bad");
+  }
+  lastSignature = ""; // drawn anew even if the PC's order is the one from before (refused, say)
+  showTasks();
+}
+
 /** Pause, resume or cancel every task in the queue. Waiting ones first, the running one last: otherwise the PC
  * would start the next task in between. Resuming goes in the order they run. */
 async function actAll(action, btn) {
   const open = jobs.filter((j) => !isFinished(j) && !j.cancelled); // newest first: the running one comes last
   const todo = open.filter((j) => (action === "pause" ? !j.paused : action === "resume" ? j.paused : true));
   if (action === "resume") todo.reverse();
+  // The running one last, wherever it was moved to (the PC would start the next one in between otherwise).
+  else todo.sort((a, b) => a.runs.some((r) => r.status === "running") - b.runs.some((r) => r.status === "running"));
   if (!todo.length) return;
   if (action === "cancel" && !confirm(`Cancel all ${todo.length} task${todo.length === 1 ? "" : "s"} in the queue? `
     + "Images that are already finished stay.")) return;
@@ -263,7 +289,7 @@ function showViewer(media, label, buttons, texts = [], name = "") {
   const panel = h("div", { className: "viewer-text" });
   const setTexts = (list) => {
     panel.replaceChildren(...list.flatMap((t) => [
-      h("div", { className: "text-head" }, h("h3", { textContent: t.label }), textActions(t, name)),
+      h("div", { className: "text-head" }, h("h3", { textContent: t.label }), t.actions === false ? null : textActions(t, name)),
       h("p", { textContent: t.text })]));
     panel.hidden = !list.length;
   };
@@ -301,6 +327,16 @@ function openLive(job, box) {
   showViewer(h("img", { src: $("img", box).src, alt: "Live preview" }), "Live preview", [], run?.texts ?? [], job.name);
 }
 
+/** A waiting task's settings, as the gallery shows them for a finished image (texts can be copied). */
+function openSettings(job) {
+  const setTexts = showViewer(null, "Settings", [], [], job.name);
+  api(`api/jobs/${encodeURIComponent(job.id)}`).then((j) => setTexts((j.details ?? []).map((d) => {
+    const text = d.kind === "text" || d.kind === "string";
+    return { label: d.label, actions: text && !("bypassed" in d),
+      text: d.kind === "seed" && j.values?.[d.key]?.mode === "random" ? "Random" : formatValue(d) };
+  })), (err) => toast(`Couldn't load the settings (${err.message})`, "bad"));
+}
+
 /** A text-only result (an LLM's answer, say): its texts, full screen. The list has only their start. */
 function openText(job, runIndex) {
   const setTexts = showViewer(null, "Text", [], [], job.name);
@@ -334,6 +370,7 @@ export function initTasks() {
     if (!job) return;
     const btn = e.target.closest("[data-action]");
     if (btn) return act(job, btn.dataset.action);
+    if (e.target.closest(".job-peek")) return openSettings(job);
     const text = e.target.closest(".text-result");
     if (text) return openText(job, Number(text.dataset.run));
     const live = e.target.closest(".live-preview");
@@ -361,6 +398,8 @@ export function initTasks() {
     thumb.classList.add("gone");
     thumb.setAttribute("aria-label", `${thumb.getAttribute("aria-label")}, deleted on the PC`);
   }, true); // error events don't bubble: caught on the way down
+  enableReorder($("#queue-list"), saveQueueOrder);
+  $("#queue-reorder").addEventListener("click", () => setQueueReordering(!$("#queue-list").classList.contains("reordering")));
   $("#queue-bar").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-all]");
     if (btn) actAll(btn.dataset.all, btn);

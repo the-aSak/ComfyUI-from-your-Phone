@@ -1,6 +1,6 @@
 // Gallery: copies of finished images kept on the phone (IndexedDB), so they also show without the PC.
 import PhotoSwipe from "./vendor/photoswipe.esm.min.js";
-import { $, api, AUDIO_SVG, audioThumb, closeOnBack, esc, fileLabel, fileRef, isAudio, isoDate, isoDateTime, isVideo, originalUrl, setting, toast } from "./api.js";
+import { $, api, AUDIO_SVG, audioThumb, closeOnBack, esc, fileLabel, fileRef, isAudio, isoDate, isoDateTime, isVideo, openMenu, originalUrl, setSetting, setting, toast } from "./api.js";
 import { copyUrls, PREFETCH } from "./media.js";
 
 // ---------- storage ----------
@@ -29,7 +29,7 @@ async function tx(stores, mode, fn) {
   });
 }
 
-let images = []; // newest first
+let images = []; // in the chosen order (sortImages)
 const known = new Set(); // copied or deleted
 const failed = new Set(); // gone on the PC; retried after an app restart
 const attempts = new Map(); // key -> server errors so far; a few are retried
@@ -49,9 +49,53 @@ async function load() {
     tx("images", "readonly", (t) => t.objectStore("images").getAll()),
     tx("deleted", "readonly", (t) => t.objectStore("deleted").getAllKeys()),
   ]);
-  images = stored.sort((a, b) => b.created - a.created);
+  images = stored;
+  sortImages();
   for (const key of [...stored.map((i) => i.key), ...deleted]) known.add(key);
   render();
+}
+
+// ---------- order ----------
+// Each way to sort with its directions, in the order a tap on the chosen one goes through them (the first is where
+// it starts). cmp(direction) compares two images; equal ones: newest first.
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }); // "img2" before "img10"
+const byKey = (key) => (dir) => (a, b) => {
+  const [x, y] = [key(a), key(b)];
+  return (dir === "asc" ? 1 : -1) * (typeof x === "string" ? collator.compare(x, y) : x - y);
+};
+const kindOf = (r) => (r.audio ? "audio" : r.video ? "video" : "image");
+const SORTS = {
+  date: { dirs: { desc: "Newest first", asc: "Oldest first" }, cmp: byKey((r) => r.created) },
+  name: { dirs: { asc: "File name A–Z", desc: "File name Z–A" }, cmp: byKey((r) => r.filename ?? "") },
+  type: { dirs: { image: "Images first", video: "Videos first", audio: "Audio first" }, // the rest by date after them
+    cmp: (dir) => (a, b) => (kindOf(a) !== dir) - (kindOf(b) !== dir) },
+  size: { dirs: { desc: "Largest file first", asc: "Smallest file first" }, cmp: byKey((r) => r.full?.size ?? 0) },
+  workflow: { dirs: { asc: "Workflow A–Z", desc: "Workflow Z–A" }, cmp: byKey((r) => r.name ?? "") },
+  resolution: { dirs: { desc: "Highest resolution", asc: "Lowest resolution" }, cmp: byKey((r) => (r.width ?? 0) * (r.height ?? 0)) },
+};
+let [sortBy, sortDir] = String(setting("gallerySort", "date-desc")).split("-");
+if (!Object.hasOwn(SORTS, sortBy) || !Object.hasOwn(SORTS[sortBy].dirs, sortDir)) [sortBy, sortDir] = ["date", "desc"];
+
+function sortImages() {
+  const cmp = SORTS[sortBy].cmp(sortDir);
+  images.sort((a, b) => cmp(a, b) || b.created - a.created);
+}
+
+let closeSortMenu = null; // set while the sort menu is open
+function openSortMenu(btn) {
+  if (closeSortMenu) return closeSortMenu();
+  const choose = (by, dir) => {
+    [sortBy, sortDir] = [by, dir];
+    setSetting("gallerySort", `${by}-${dir}`);
+    sortImages();
+    render();
+  };
+  closeSortMenu = openMenu(btn, Object.entries(SORTS).map(([by, { dirs }]) => {
+    const order = Object.keys(dirs);
+    if (by !== sortBy) return { label: dirs[order[0]], run: () => choose(by, order[0]) };
+    const next = order[(order.indexOf(sortDir) + 1) % order.length];
+    return { label: `✓ ${dirs[sortDir]}`, hint: `tap for ${dirs[next].toLowerCase()}`, run: () => choose(by, next) };
+  }), () => (closeSortMenu = null));
 }
 
 // ---------- copying from the PC ----------
@@ -113,7 +157,7 @@ async function copyImage({ key, job, run, img }, detailsByJob) {
   known.add(key);
   images = images.filter((r) => r.key !== key); // added by hand while it was also being copied
   images.push(rec);
-  images.sort((a, b) => b.created - a.created);
+  sortImages();
   render();
   if (!persistAsked) {
     persistAsked = true;
@@ -135,6 +179,21 @@ function tellWorker(copy) {
     .catch(() => (told = undefined)); // tried again with the next job list
 }
 
+/** What sw.js fetched more than a day ago and the gallery never took (it copied by itself meanwhile, say): gone.
+ * sw.js does the same with every push; this covers the time without one (Audit 11 #6). Once per app start. */
+let cleaned = false;
+function cleanPrefetched() {
+  if (cleaned || !("caches" in self)) return;
+  cleaned = true;
+  caches.open(PREFETCH).then(async (cache) => {
+    for (const request of await cache.keys()) {
+      if (request.url.endsWith("/copy-setting")) continue;
+      const date = Date.parse((await cache.match(request))?.headers.get("Date"));
+      if (!(Date.now() - date < 24 * 3600_000)) await cache.delete(request);
+    }
+  }).catch(() => {});
+}
+
 /** Frees what sw.js fetched for an image, once the gallery has it (or can't use it). */
 const dropPrefetched = (item) => caches.open(PREFETCH)
   .then((cache) => Promise.all(Object.values(copyUrls({ ...item.img, v: item.job.id })).filter(Boolean)
@@ -146,6 +205,7 @@ const dropPrefetched = (item) => caches.open(PREFETCH)
 export async function syncImages(jobs) {
   const copy = setting("copyImages"); // null: on (the default), "off", or when it was turned on again
   tellWorker(copy);
+  cleanPrefetched();
   if (copy === "off") return;
   const since = Number(copy ?? 0) / 1000;
   await loaded;
@@ -263,6 +323,8 @@ function render() {
   const counts = [...plural(images.length - videos - audios, "image"), ...plural(videos, "video"),
     ...plural(audios, "audio file")].join(", ");
   $("#gallery-stats").textContent = images.length ? `${counts} · ${mb(bytes)} on this phone` : "";
+  $("#gallery-sort").hidden = images.length < 2;
+  $("#gallery-sort").textContent = `${SORTS[sortBy].dirs[sortDir]} ▾`;
   $("#gallery-empty").hidden = images.length > 0;
   $("#gallery-empty").textContent = setting("copyImages") !== "off"
     ? "No images yet. Images you generate from the phone are copied here as they finish, so you can see them without the PC too."
@@ -346,7 +408,8 @@ const confirmDelete = (n) =>
   confirm(`Delete ${n > 1 ? `${n} images` : "this image"} from the phone? The ${n > 1 ? "files" : "file"} on the PC stay.`);
 
 // ---------- details ----------
-function formatValue(d) {
+/** A detail's value as text (also for a waiting task's settings in Tasks). */
+export function formatValue(d) {
   const v = d.value;
   if (v === null || v === undefined || v === "") return "–";
   if (d.kind === "bool") return v ? "Yes" : "No";
@@ -438,6 +501,9 @@ async function useAgain(rec, pswp) {
 
 // ---------- full-screen viewer ----------
 let infoOpen = false;
+const DETAILS_KEY = "detailsHeight"; // the most of the screen the open details may take, set by dragging their head
+let detailsShare = Number(setting(DETAILS_KEY)) || 0.38;
+let detailsBottom = 52; // what the details take at the bottom now: PhotoSwipe leaves it free
 const ICON = (path) => `<svg class="pswp__icn pswp__icn-line" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">${path}</svg>`;
 
 function openViewer(index) {
@@ -447,7 +513,7 @@ function openViewer(index) {
     index,
     bgOpacity: 1,
     showHideAnimationType: "fade",
-    padding: { top: 0, bottom: 52, left: 0, right: 0 }, // room for the details bar
+    paddingFn: () => ({ top: 0, bottom: detailsBottom, left: 0, right: 0 }), // room for the details
   });
   const blobUrl = (rec, part) => {
     const id = `${rec.key}/${part}`;
@@ -538,7 +604,71 @@ function openViewer(index) {
               ${detailsHtml(rec)}
             </div>`;
         };
+        // The image always sits above the details, never under them: PhotoSwipe keeps their height free.
+        const fit = () => {
+          if (el.offsetHeight === detailsBottom) return;
+          detailsBottom = el.offsetHeight;
+          pswp.element?.style.setProperty("--details-h", `${detailsBottom}px`); // videos and audio (.pswp-video)
+          pswp.updateSize(true);
+        };
+        const resized = new ResizeObserver(() => requestAnimationFrame(fit));
+        resized.observe(el);
+        pswp.on("destroy", () => resized.disconnect());
+        el.style.maxHeight = `${detailsShare * 100}vh`;
+
+        // A finger on the details: dragging their head sets their height (kept; dragged right down, they close),
+        // swiping sideways goes to the next or previous image. Scrolling the details stays the browser's.
+        let gesture = null;
+        let swallowClick = false; // the click that ends a drag or swipe
+        el.addEventListener("pointerdown", (e) => {
+          swallowClick = false; // a new touch: a drag's click that never came doesn't eat this one
+          const head = !!e.target.closest(".details-toggle");
+          gesture = { id: e.pointerId, x: e.clientX, y: e.clientY, at: e.timeStamp, head, height: el.offsetHeight, share: detailsShare };
+        });
+        el.addEventListener("pointermove", (e) => {
+          const g = gesture;
+          if (!g?.head || e.pointerId !== g.id) return;
+          const dy = e.clientY - g.y;
+          if (!g.resizing && Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(e.clientX - g.x)) {
+            g.resizing = true;
+            el.setPointerCapture(g.id); // the finger may leave the details while dragging; a mere tap stays the button's
+          }
+          if (!g.resizing) return;
+          const height = g.height - dy;
+          g.close = height < 90;
+          detailsShare = Math.min(0.8, Math.max(0.15, height / innerHeight));
+          el.style.maxHeight = `${detailsShare * 100}vh`;
+          if (!infoOpen && !g.close) {
+            infoOpen = true;
+            update();
+          }
+        });
+        el.addEventListener("pointerup", (e) => {
+          const g = gesture;
+          gesture = null;
+          if (!g || e.pointerId !== g.id) return;
+          const dx = e.clientX - g.x;
+          if (g.resizing) {
+            swallowClick = true;
+            if (g.close) {
+              detailsShare = g.share; // dragged down to close: opened again, they have the height they had
+              el.style.maxHeight = `${detailsShare * 100}vh`;
+              infoOpen = false;
+              update();
+            } else setSetting(DETAILS_KEY, String(detailsShare));
+          } else if (Math.abs(dx) > 60 && Math.abs(e.clientY - g.y) < 0.5 * Math.abs(dx) && e.timeStamp - g.at < 800) {
+            swallowClick = true;
+            if (dx < 0) pswp.next();
+            else pswp.prev();
+          }
+        });
+        el.addEventListener("pointercancel", () => (gesture = null)); // the browser scrolls the details instead
+
         el.addEventListener("click", (e) => {
+          if (swallowClick) {
+            swallowClick = false;
+            return;
+          }
           if (e.target.closest(".use-again")) return useAgain(current(), pswp);
           const more = e.target.closest(".more");
           if (more) {
@@ -595,6 +725,7 @@ export function initGallery() {
     toast(saveFormat === "png" ? "Save now stores the original from the PC (a PNG with its workflow)"
       : "Save now stores the small WebP copy from this phone");
   });
+  $("#gallery-sort").addEventListener("click", (e) => openSortMenu(e.currentTarget));
   $("#select-btn").addEventListener("click", () => {
     selected = selected ? null : new Set();
     render();

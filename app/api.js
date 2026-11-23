@@ -36,6 +36,30 @@ export function closeOnBack(onBack) {
   };
 }
 
+/** A small menu under anchor (the ☰ of a text field, the gallery's sort). items: { label, hint?, run }.
+ * onClose runs however it closes; the returned function closes it. */
+export function openMenu(anchor, items, onClose) {
+  const close = () => {
+    menu.remove();
+    document.removeEventListener("pointerdown", outside, true);
+    window.removeEventListener("hashchange", close); // Back or another tab: the menu goes too
+    onClose();
+  };
+  window.addEventListener("hashchange", close);
+  const outside = (e) => !menu.contains(e.target) && e.target !== anchor && close();
+  const menu = h("div", { className: "menu", role: "menu" }, ...items.map((it) =>
+    h("button", { className: "menu-item", role: "menuitem", onclick: () => { close(); it.run(); } },
+      h("span", { textContent: it.label }), it.hint ? h("small", { textContent: it.hint }) : "")));
+  // Keeps a text field's keyboard and selection while the menu is used.
+  menu.addEventListener("pointerdown", (e) => e.preventDefault());
+  const r = anchor.getBoundingClientRect();
+  menu.style.top = `${r.bottom + window.scrollY + 4}px`;
+  menu.style.right = `${document.documentElement.clientWidth - r.right}px`;
+  document.body.append(menu);
+  document.addEventListener("pointerdown", outside, true);
+  return close;
+}
+
 /** Tells the connection indicator whether the PC answered (true) or couldn't be reached (false). */
 const reportConnection = (ok) => dispatchEvent(new CustomEvent("phone-connection", { detail: ok }));
 
@@ -72,6 +96,9 @@ export const isoDate = (ms) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 export const isoDateTime = (ms) => `${isoDate(ms)} ${pad(new Date(ms).getHours())}:${pad(new Date(ms).getMinutes())}`;
+
+/** Opened from ComfyUI's menu on the PC (?pc): the same app; only the theme is dark there unless chosen (settings.js). */
+export const PC = new URLSearchParams(location.search).has("pc");
 
 /** A setting kept on this phone. Without storage (private mode) settings last until the app closes. */
 const memory = new Map();

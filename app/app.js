@@ -3,7 +3,7 @@ import { flushPending, initEditor, leaveEditor, showWorkflow } from "./editor.js
 import { initGallery, leaveGallery, showGallery } from "./gallery.js";
 import { syncLibrary } from "./library.js";
 import { initPrompts, leavePrompts, showPrompts } from "./prompts.js";
-import { enableDrag, moveItem } from "./reorder.js";
+import { enableReorder, orderButtons } from "./reorder.js";
 import { initSettings, showSettings } from "./settings.js";
 import { initTasks, showTasks, stopTasks } from "./tasks.js";
 
@@ -67,10 +67,7 @@ async function loadWorkflows() {
             w.pc_changed ? ` · changed ${isoDate(w.pc_changed * 1000)}` // only the PC can change it
               : w.pc_missing ? " · no longer saved on PC" : ""}</span>
         </a>
-        <span class="order-btns">
-          <button class="icon-btn up" aria-label="Move ${esc(w.name)} up">↑</button>
-          <button class="icon-btn down" aria-label="Move ${esc(w.name)} down">↓</button>
-        </span>
+        ${orderButtons(w.name).outerHTML}
       </li>`).join("");
     $("#workflow-empty").hidden = items.length > 0;
     $("#workflow-reorder").hidden = items.length < 2;
@@ -158,11 +155,7 @@ initPrompts();
 initEditor();
 initTasks();
 initGallery();
-enableDrag($("#workflow-list"), saveWorkflowOrder);
-$("#workflow-list").addEventListener("click", (e) => {
-  const btn = e.target.closest(".up, .down");
-  if (btn) moveItem(btn.closest("li"), btn.classList.contains("up") ? -1 : 1, saveWorkflowOrder);
-});
+enableReorder($("#workflow-list"), saveWorkflowOrder);
 $("#workflow-reorder").addEventListener("click", () => setReordering(!$("#workflow-list").classList.contains("reordering")));
 window.addEventListener("hashchange", route);
 

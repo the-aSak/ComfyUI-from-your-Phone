@@ -183,7 +183,9 @@ async def sync_prompts(request):
     # The phone sends its library after changing it; the PC merges (never replaces) and answers with the result.
     try:
         body = await request.json()
-        merged = PROMPTS.sync(body.get("entries") if isinstance(body, dict) else None)
+        # "categories": sent by apps that know them; an older one must not touch them (prompts.py sync).
+        merged = PROMPTS.sync(body.get("entries") if isinstance(body, dict) else None,
+                              categories=isinstance(body, dict) and body.get("categories") is True)
     except ValueError as exc:  # also invalid JSON
         return web.json_response({"error": str(exc)}, status=400)
     return web.json_response({"version": PROMPTS.version(), "entries": merged}, headers=NO_STORE)
@@ -210,6 +212,12 @@ async def list_workflows(request):
     # The phone's files are read here, where all writes happen too: Windows refuses to replace a file that
     # another thread is reading. Only the PC's workflow files are checked in the background.
     return web.json_response(await asyncio.to_thread(_add_pc_state, STORE.list()))
+
+
+@routes.get("/phone/api/share-habits")
+async def share_habits(request):
+    # Read here like the list above (Windows: no reading while another thread writes).
+    return web.json_response(STORE.habits())
 
 
 @routes.post("/phone/api/workflows")
@@ -422,9 +430,17 @@ JOB_ACTIONS = {
     "resume": lambda job_id: JOBS.pause(job_id, False),
     "cancel": JOBS.cancel,
     "skip": JOBS.skip,
-    "up": lambda job_id: JOBS.move(job_id, -1),
-    "down": lambda job_id: JOBS.move(job_id, 1),
 }
+
+
+@routes.put("/phone/api/jobs/order")
+async def order_jobs(request):
+    try:
+        body = await request.json()
+        JOBS.set_order(body.get("ids") if isinstance(body, dict) else None)
+    except ValueError as exc:  # also covers invalid JSON
+        return web.json_response({"error": str(exc)}, status=400)
+    return web.json_response({"ok": True})
 
 
 @routes.post("/phone/api/jobs/{id}/{action}")

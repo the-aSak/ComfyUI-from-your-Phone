@@ -1,10 +1,11 @@
 """The phone's prompt and snippet library, kept on the PC as a backup and to share between devices.
 
 The phones own the library; the PC only merges what they send and gives back the result. Merging is the
-same on both sides (app/prompts.js mirrors merge_entry) and never loses text:
+same on both sides (app/library.js mirrors merge_entry) and never loses text:
 - every entry has a fixed id, so an entry coming back is merged, never doubled;
-- text and name go by their last change ("updated"), the place in the list by its own time ("posUpdated"),
-  so an older version never replaces a newer one, and reordering on one device can't undo an edit on another;
+- text and name go by their last change ("updated"), the place in the list and the category by their own time
+  ("posUpdated"), so an older version never replaces a newer one, and reordering or moving an entry to another
+  category on one device can't undo an edit on another;
 - deleting (only possible on a phone) leaves a marker; an entry edited after it was deleted stays.
 Before every write the previous file is kept as prompts.prev.json, without the text of anything deleted:
 a deleted entry keeps no text anywhere on the PC.
@@ -19,7 +20,8 @@ try:
 except ImportError:  # loaded standalone by the tests
     from workflows import HALF_CHARACTERS, replace_file
 
-KINDS = ("prompt", "snippet")
+# Categories are entries too (their name is the category's name), apart for prompts and for snippets.
+KINDS = ("prompt", "snippet", "prompt-category", "snippet-category")
 ID_RE = re.compile(r"^[a-z0-9-]{1,40}$")
 MAX_ENTRIES = 5000  # prompts and snippets; deletion markers don't count, they hold no text
 MAX_MARKERS = 100000  # a marker is ~150 bytes, so even this many stays small
@@ -49,9 +51,12 @@ def validate(entry):
         "id": entry["id"], "kind": entry.get("kind"), "name": entry.get("name", ""), "text": entry.get("text", ""),
         "created": entry.get("created"), "updated": entry.get("updated"),
         "pos": entry.get("pos", 0), "posUpdated": entry.get("posUpdated", 0), "deleted": deleted or None,
+        "category": entry.get("category") or "",  # the id of its category; "" for none
     }
     if clean["kind"] not in KINDS:
-        raise ValueError(f"entry {entry['id']}: kind must be prompt or snippet")
+        raise ValueError(f"entry {entry['id']}: kind must be one of {', '.join(KINDS)}")
+    if not isinstance(clean["category"], str) or (clean["category"] and not ID_RE.match(clean["category"])):
+        raise ValueError(f"entry {entry['id']}: bad category")
     if not isinstance(clean["name"], str) or len(clean["name"]) > 200:
         raise ValueError(f"entry {entry['id']}: name too long")
     if not isinstance(clean["text"], str) or len(clean["text"]) > MAX_TEXT:
@@ -72,8 +77,9 @@ def merge_entry(a, b):
     """Two versions of the same entry -> one. Same result whichever comes first."""
     # Newer content wins; at the same time the copy that still has its text, then a fixed order.
     content = max(a, b, key=lambda e: (e["updated"], bool(e["text"]), e["text"], e["name"], e["kind"]))
-    place = max(a, b, key=lambda e: (e["posUpdated"], e["pos"]))
-    merged = dict(content, pos=place["pos"], posUpdated=place["posUpdated"],
+    # The category goes with the place: moving an entry to another category is moving it, not editing it.
+    place = max(a, b, key=lambda e: (e["posUpdated"], e["pos"], e.get("category") or ""))  # a tie: the same either way
+    merged = dict(content, pos=place["pos"], posUpdated=place["posUpdated"], category=place.get("category") or "",
                   deleted=max(a.get("deleted") or 0, b.get("deleted") or 0) or None)
     if is_gone(merged):
         merged.update(name="", text="")  # a deleted entry keeps only its marker
@@ -107,12 +113,18 @@ class PromptLibrary:
         except FileNotFoundError:
             return "0"
 
-    def sync(self, entries):
-        """Merges a phone's library into the PC's copy and returns the merged library."""
+    def sync(self, entries, categories=True):
+        """Merges a phone's library into the PC's copy and returns the merged library.
+        categories: the app knows categories. One from before them doesn't send them (and would take them all away
+        by reordering): its entries keep the category stored here, new ones get none."""
         if not isinstance(entries, list) or len(entries) > MAX_ENTRIES + MAX_MARKERS:
             raise ValueError("entries must be a list")
         incoming = [validate(e) for e in entries]  # all or nothing: one bad entry rejects the whole sync
         stored = self.load()
+        if not categories:
+            kept = {e["id"]: e.get("category") or "" for e in stored}
+            for e in incoming:
+                e["category"] = kept.get(e["id"], "")
         merged = merge(stored, incoming)
         live = [e for e in merged if not is_gone(e)]
         if len(live) > MAX_ENTRIES or len(merged) - len(live) > MAX_MARKERS:

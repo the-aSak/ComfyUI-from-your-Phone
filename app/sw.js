@@ -2,7 +2,7 @@
 // A module worker (app.js registers it so): it shares the PC's file addresses with the app (media.js).
 import { copyUrls, isVideo, PREFETCH } from "./media.js";
 
-const CACHE = "shell-v79";
+const CACHE = "shell-v97";
 const SHELL = ["./", "app.js", "api.js", "media.js", "editor.js", "gallery.js", "mask.js", "picker.js", "reorder.js", "settings.js", "library.js", "prompts.js", "tasks.js", "style.css",
   "vendor/photoswipe.esm.min.js", "vendor/photoswipe.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 const shellPaths = () => SHELL.map((p) => new URL(p, self.registration.scope).pathname);
@@ -48,7 +48,7 @@ function describe(job) {
 // most PREFETCH_LIMIT): opening the app then only files them, instead of fetching big pictures first.
 // Chrome stops a worker that takes longer than 90 s for a push, notification or not (kPushEventTimeoutSeconds),
 // so this stays well below, leaving room for asking the PC what finished and showing the notification.
-const PREFETCH_LIMIT = 75_000; // ms
+const PREFETCH_LIMIT = 75_000; // ms, from the start of the push (asking the PC what finished counts too)
 const KEEP_PREFETCHED = 24 * 3600_000; // ms: fetched, but the gallery never took it (it copied by itself meanwhile)
 const settingUrl = () => new URL("copy-setting", self.registration.scope).href;
 
@@ -74,8 +74,9 @@ async function prefetchCopies(job) {
   }
 }
 
+// Only the app's own windows: ComfyUI's page (same origin, over Tailscale) open on the phone isn't the app.
 const visibleWindow = async () => (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
-  .some((w) => w.visibilityState === "visible");
+  .some((w) => w.visibilityState === "visible" && w.url.startsWith(self.registration.scope));
 
 // The push says nothing, so each one takes the newest finished job that no other push took and that has no
 // notification yet: two jobs finishing within a second both get theirs. Pushes run side by side in one worker.
@@ -83,6 +84,7 @@ const taken = new Set();
 
 self.addEventListener("push", (event) => {
   event.waitUntil((async () => {
+    const deadline = Date.now() + PREFETCH_LIMIT; // Chrome's 90 s count from here
     const test = Date.now() < testUntil;
     if (!test && await visibleWindow()) return; // the app is open: Tasks shows it, the gallery copies
     let title = "Comfy Phone";
@@ -90,7 +92,8 @@ self.addEventListener("push", (event) => {
     let tag = "phone";
     if (!test) {
       try {
-        const [res, shown] = await Promise.all([fetch(new URL("api/jobs", self.registration.scope), { cache: "no-store" }),
+        const [res, shown] = await Promise.all([fetch(new URL("api/jobs", self.registration.scope),
+          { cache: "no-store", signal: AbortSignal.timeout(Math.max(0, deadline - Date.now())) }),
           self.registration.getNotifications()]);
         const done = (await res.json())
           .filter((j) => !j.cancelled && j.runs.every((r) => FINISHED.includes(r.status)))
@@ -106,7 +109,7 @@ self.addEventListener("push", (event) => {
           tag = latest.job.id; // one notification per job, replaced rather than stacked
           body = describe(latest.job);
           await Promise.race([prefetchCopies(latest.job).catch(() => {}),
-            new Promise((resolve) => setTimeout(resolve, PREFETCH_LIMIT))]);
+            new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())))]);
           if (await visibleWindow()) return; // opened meanwhile
         }
       } catch { /* PC not reachable from here right now: the plain message */ }
@@ -119,7 +122,8 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil((async () => {
-    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const windows = (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
+      .filter((w) => w.url.startsWith(self.registration.scope)); // the app, not ComfyUI's page
     if (!windows.length) return self.clients.openWindow(new URL("#tasks", self.registration.scope).href);
     windows[0].postMessage({ open: "#tasks" });
     return windows[0].focus();

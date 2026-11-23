@@ -28,8 +28,10 @@ const contentKey = (e) => [e.updated, e.text ? 1 : 0, e.text, e.name, e.kind];
 
 export function mergeEntry(a, b) {
   const content = greater(contentKey(b), contentKey(a)) ? b : a; // newer text wins; a tie keeps the one with text
-  const place = greater([b.posUpdated, b.pos], [a.posUpdated, a.pos]) ? b : a; // the list position has its own time
-  const merged = { ...content, pos: place.pos, posUpdated: place.posUpdated, deleted: Math.max(a.deleted || 0, b.deleted || 0) || null };
+  // The list position has its own time; the category goes with it (moving an entry is not editing it).
+  const place = greater([b.posUpdated, b.pos, b.category || ""], [a.posUpdated, a.pos, a.category || ""]) ? b : a; // a tie: the same either way
+  const merged = { ...content, pos: place.pos, posUpdated: place.posUpdated, category: place.category || "",
+    deleted: Math.max(a.deleted || 0, b.deleted || 0) || null };
   if (isGone(merged)) Object.assign(merged, { name: "", text: "" });
   return merged;
 }
@@ -42,7 +44,8 @@ export function merge(ours, theirs) {
 
 /** Compares libraries by content only (not by the order of keys inside an entry). */
 const same = (a, b) => {
-  const flat = (list) => JSON.stringify(list.map((e) => [e.id, e.kind, e.name, e.text, e.created, e.updated, e.pos, e.posUpdated, e.deleted]));
+  const flat = (list) => JSON.stringify(list.map((e) => [e.id, e.kind, e.name, e.text, e.created, e.updated, e.pos, e.posUpdated,
+    e.category || "", e.deleted]));
   return flat(a) === flat(b);
 };
 
@@ -109,9 +112,18 @@ function persist() {
 }
 
 // ---------- reading and changing ----------
-/** The prompts or snippets to show, in their order. */
+/** The prompts or snippets to show (or "prompt-category", "snippet-category": their categories), in their order. */
 export const visible = (kind) => entries.filter((e) => e.kind === kind && !isGone(e))
   .sort((a, b) => a.pos - b.pos || a.created - b.created);
+
+/** A kind's entries by category, in the categories' order: [{ category, entries }]; entries without one (or whose
+ * category was deleted) come last with category null. */
+export function byCategory(kind, list = visible(kind)) {
+  const cats = visible(`${kind}-category`);
+  const known = new Set(cats.map((c) => c.id));
+  return [...cats.map((c) => ({ category: c, entries: list.filter((e) => e.category === c.id) })),
+    { category: null, entries: list.filter((e) => !known.has(e.category)) }];
+}
 
 /** One id for prompts and snippets alike: the time plus 64 random bits (no clash between devices), and
  * never one this phone already has. */
@@ -132,13 +144,25 @@ function changed() {
   timer = setTimeout(syncLibrary, 800); // a burst of edits goes to the PC once
 }
 
-export function addEntry(kind, text, name = "") {
+/** Adds a prompt, snippet or category; returns its id. */
+export function addEntry(kind, text, name = "", category = "") {
   const now = Date.now();
   const last = visible(kind).at(-1);
+  const id = newId();
   // Within the PC's limit (prompts.py), or it refuses the whole sync until the name is cut by hand. Counted in
   // characters, as the PC counts, so an emoji is never cut in half.
-  entries.push({ id: newId(), kind, name: [...name].slice(0, 200).join(""), text, created: now, updated: now,
-    pos: last ? last.pos + 1 : 0, posUpdated: now, deleted: null });
+  entries.push({ id, kind, name: [...name].slice(0, 200).join(""), text, created: now, updated: now,
+    pos: last ? last.pos + 1 : 0, posUpdated: now, category, deleted: null });
+  changed();
+  return id;
+}
+
+/** Puts an entry into another category ("": none), at its end. Counts as moving it, not as editing. */
+export function moveEntry(id, category) {
+  const e = entries.find((x) => x.id === id);
+  if (!e || (e.category || "") === category) return;
+  const last = visible(e.kind).at(-1);
+  Object.assign(e, { category, pos: last ? last.pos + 1 : 0, posUpdated: Date.now() });
   changed();
 }
 
@@ -157,12 +181,14 @@ export function deleteEntry(id) {
   changed();
 }
 
-/** Deletes every prompt and/or snippet (kinds: ["prompt", "snippet"]); like deleting each, on all devices. */
+/** Deletes every prompt and/or snippet (kinds: ["prompt", "snippet"]), with their categories; like deleting each,
+ * on all devices. */
 export async function deleteAllOf(kinds) {
   await ready;
   const now = Date.now();
+  const all = kinds.flatMap((k) => [k, `${k}-category`]);
   for (const e of entries) {
-    if (kinds.includes(e.kind) && !isGone(e)) Object.assign(e, { deleted: Math.max(now, e.updated), name: "", text: "" });
+    if (all.includes(e.kind) && !isGone(e)) Object.assign(e, { deleted: Math.max(now, e.updated), name: "", text: "" });
   }
   changed();
 }
@@ -201,7 +227,8 @@ export async function syncLibrary() {
     let news = true; // false when the PC answers "unchanged": then nothing here needs saving
     if (unsynced) {
       const sent = changes;
-      takeIn(await api("api/prompts", { method: "PUT", body: { entries } }));
+      // categories: this app knows them (an older one's sync doesn't touch them, prompts.py)
+      takeIn(await api("api/prompts", { method: "PUT", body: { entries, categories: true } }));
       if (changes === sent) unsynced = false;
     } else {
       const res = await fetch("api/prompts", { cache: "no-store", headers: version ? { "If-None-Match": `"${version}"` } : {} });

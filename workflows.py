@@ -316,6 +316,22 @@ class WorkflowStore:
         except FileNotFoundError:
             raise KeyError(workflow_id)
 
+    def habits(self):
+        """Every setting shared so far, as "class_type/input", from all workflows: the share dialog suggests the same
+        settings on the same kind of node (custom nodes included) on top of its own few rules."""
+        found = set()
+        for path in self.dir.glob("*.json") if self.dir.is_dir() else []:
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue  # a broken file costs only its suggestions
+            prompt = record.get("prompt") or {}
+            for f in record.get("fields", []):
+                node = prompt.get(f.get("node"))
+                if isinstance(node, dict) and f.get("kind") not in ("note", "bypass"):
+                    found.add(f"{node.get('class_type')}/{f.get('input')}")
+        return sorted(found)
+
     def list(self):
         if not self.dir.is_dir():
             return []

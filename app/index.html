@@ -9,13 +9,13 @@
   <link rel="icon" href="icon-192.png">
   <link rel="stylesheet" href="vendor/photoswipe.css">
   <link rel="stylesheet" href="style.css">
-  <!-- The chosen theme before the first paint, so a light app doesn't flash dark. -->
-  <script>try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
+  <!-- The chosen theme before the first paint, so a light app doesn't flash dark. On the PC (?pc) dark unless chosen. -->
+  <script>try { const t = localStorage.getItem("theme") ?? (new URLSearchParams(location.search).has("pc") ? "dark" : null); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; const a = localStorage.getItem("accent"); if (a) document.documentElement.dataset.accent = a; } catch {}</script>
   <script type="module" src="app.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <h1>Comfy Phone</h1>
+    <h1>Comfy <span>Phone</span></h1>
     <span class="topbar-end">
       <span id="conn" class="conn" role="status" aria-live="polite">
         <span class="dot" aria-hidden="true"></span><span class="conn-text">Connecting…</span>
@@ -73,6 +73,7 @@
         <h2 id="h-prompts">Prompts</h2>
         <span class="head-btns">
           <button id="prompt-reorder" class="chip" hidden>Reorder</button>
+          <button id="prompt-new-category" class="chip">+ Category</button>
           <button id="prompt-new" class="chip">+ New</button>
         </span>
       </div>
@@ -89,13 +90,16 @@
     <section id="view-tasks" aria-labelledby="h-tasks" hidden>
       <h2 id="h-tasks">Tasks</h2>
       <p id="tasks-error" class="bad" role="alert" hidden></p>
-      <h3 id="queue-head" class="section-head" hidden>Queue</h3>
+      <div id="queue-head" class="section-head" hidden>
+        <h3>Queue</h3>
+        <button id="queue-reorder" class="chip" hidden>Reorder</button>
+      </div>
       <ul id="queue-list" class="list"></ul>
       <div id="finished-head" class="section-head" hidden>
         <h3>Finished</h3>
         <button id="clear-finished" class="chip">Clear list</button>
       </div>
-      <p id="finished-full" class="muted small" hidden>Only the newest 100 finished tasks are kept.</p>
+      <p id="finished-full" class="item-meta" hidden>Only the newest 200 finished tasks are kept.</p>
       <ul id="finished-list" class="list"></ul>
       <p id="tasks-empty" class="empty" hidden>Nothing queued yet.</p>
       <div id="queue-bar" class="queue-bar" hidden>
@@ -113,7 +117,10 @@
           <button id="select-btn" class="chip" hidden>Select</button>
         </span>
       </div>
-      <p id="gallery-stats" class="item-meta"></p>
+      <div class="gallery-sub">
+        <p id="gallery-stats" class="item-meta"></p>
+        <button id="gallery-sort" class="chip" aria-haspopup="menu" hidden>Newest first ▾</button>
+      </div>
       <ul id="gallery-grid" class="thumbs gallery-grid"></ul>
       <p id="gallery-empty" class="empty" hidden></p>
       <div class="select-bar">
@@ -131,6 +138,17 @@
           <button class="seg" data-value="system">System</button>
           <button class="seg" data-value="light">Light</button>
           <button class="seg" data-value="dark">Dark</button>
+        </div>
+      </div>
+      <div class="card setting">
+        <h3>Accent</h3>
+        <div id="accent-choice" class="accent-choice" role="group" aria-label="Accent color">
+          <button class="swatch" data-value="purple" aria-label="Purple"></button>
+          <button class="swatch" data-value="pink" aria-label="Pink"></button>
+          <button class="swatch" data-value="green" aria-label="Green"></button>
+          <button class="swatch" data-value="blue" aria-label="Blue"></button>
+          <button class="swatch" data-value="yellow" aria-label="Yellow"></button>
+          <button class="swatch" data-value="gray" aria-label="Gray"></button>
         </div>
       </div>
       <div class="card setting">
@@ -161,6 +179,10 @@
         <p class="item-meta">Images are deleted from this phone; the files on the PC stay. Prompts and snippets are
           deleted on all your devices.</p>
       </div>
+      <hr class="divider">
+      <p class="about item-meta">ComfyUI from your Phone ·
+        <a href="https://github.com/the-aSak/ComfyUI-from-your-Phone" target="_blank" rel="noopener">GitHub</a> ·
+        <a href="https://github.com/the-aSak/ComfyUI-from-your-Phone/blob/main/LICENSE" target="_blank" rel="noopener">GPL-3.0</a></p>
     </section>
   </main>
 

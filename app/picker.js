@@ -5,8 +5,9 @@ const SHOWN = 1000; // the search still goes through all of them
 
 /** describe(option) -> { name, folder }: the main line and the small one under it (default: file paths).
  * typeAhead: long lists put the cursor in the search field (opening the keyboard).
- * thumb(option) -> image URL shown before the name, or null for none. */
-export function pick(title, options, current, describe = splitPath, typeAhead = true, thumb = null) {
+ * thumb(option) -> image URL shown before the name, or null for none.
+ * group(option) -> a heading (options come sorted by it, like prompts by category), or null for none. */
+export function pick(title, options, current, describe = splitPath, typeAhead = true, thumb = null, group = null) {
   return new Promise((resolve) => {
     const search = h("input", { type: "search", placeholder: "Search…", className: "picker-search", "aria-label": `Search ${title}` });
     const list = h("ul", { className: "picker-list", role: "listbox", "aria-label": title });
@@ -27,14 +28,18 @@ export function pick(title, options, current, describe = splitPath, typeAhead = 
         return terms.every((t) => text.includes(t));
       });
       // Only the first ones: tens of thousands make every keystroke slow (and ~125,000 overflow replaceChildren).
-      list.replaceChildren(...matches.slice(0, SHOWN).map((o) => {
+      let heading;
+      list.replaceChildren(...matches.slice(0, SHOWN).flatMap((o) => {
         const { name, folder } = describe(o);
-        return h("li", {},
+        const g = group?.(o);
+        const head = g && g !== heading ? [h("li", { className: "picker-group", role: "presentation", textContent: g })] : [];
+        heading = g;
+        return [...head, h("li", {},
           h("button", { className: `picker-option${thumb ? " with-thumb" : ""}`, role: "option", "aria-selected": String(o === current), onclick: () => close(o) },
             thumb ? h("img", { className: "picker-thumb", src: thumb(o), alt: "", loading: "lazy",
               onerror: (e) => (e.target.style.visibility = "hidden") }) : null, // no preview possible: an empty square
             h("span", { className: "picker-name", textContent: name }),
-            folder ? h("span", { className: "picker-folder", textContent: folder }) : null));
+            folder ? h("span", { className: "picker-folder", textContent: folder }) : null))];
       }));
       if (!matches.length) list.append(h("li", { className: "empty", textContent: "No matches" }));
       if (matches.length > SHOWN) {

@@ -186,10 +186,56 @@ function dynamicTemplates(output, defs) {
   return templates;
 }
 
+// Setting names as ComfyUI keeps them, made readable: "sampler_name" -> "Sampler name", "cfg" -> "CFG".
+const WORDS = { cfg: "CFG", vae: "VAE", clip: "CLIP", lora: "LoRA", unet: "UNet", ckpt: "checkpoint", id: "ID", llm: "LLM", mp: "MP" };
+const readable = (input) => {
+  const text = input.split("_").filter(Boolean).map((w) => (Object.hasOwn(WORDS, w.toLowerCase()) ? WORDS[w.toLowerCase()] : w)).join(" ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
+// "Sampler name" and "sampler_name" are one name written two ways: then the internal one isn't shown again.
+const sameName = (shown, input) => shown.toLowerCase().replace(/\s+/g, "_") === input.toLowerCase();
+
 // The name the node shows for a setting: one the user gave it on the canvas, else the node's display name.
 function displayName(id, input, spec) {
-  const widget = graphNode(id)?.widgets?.find((w) => w.name === input);
-  return widget?.label || spec?.[1]?.display_name || input;
+  const label = graphNode(id)?.widgets?.find((w) => w.name === input)?.label;
+  // The frontend fills in the plain name as the label too; only a different one is the user's own.
+  return (label !== input && label) || spec?.[1]?.display_name || readable(input);
+}
+
+/** What was shared before on a kind of node, in any workflow, is suggested again, but only on the first two nodes of
+ * that kind in canvas order (a workflow may have many of the same: text previews, mask outputs …). */
+function learnedTicks(nodes) {
+  const seen = new Map();
+  for (const n of nodes) {
+    seen.set(n.classType, (seen.get(n.classType) ?? 0) + 1);
+    if (seen.get(n.classType) <= 2) n.fields.forEach((f) => (f.suggested ||= f.habit));
+  }
+  return nodes;
+}
+
+/** Nodes in the order of the canvas: by canvas group (top to bottom; the smallest group around a node), then by
+ * position; nodes outside any group last. A node in a subgraph goes where the subgraph sits. Sets node.group. */
+function sortByCanvas(nodes) {
+  try {
+    const rect = (g) => g._bounding ?? g.boundingRect ?? [...(g.pos ?? [0, 0]), ...(g.size ?? [0, 0])];
+    const groups = [...(app.graph._groups ?? app.graph.groups ?? [])].sort((a, b) => rect(a)[1] - rect(b)[1] || rect(a)[0] - rect(b)[0]);
+    const place = new Map(nodes.map((n) => {
+      const [x, y] = app.graph.getNodeById(Number(n.id.split(":")[0]))?.pos ?? [Infinity, Infinity];
+      const [ix, iy] = graphNode(n.id)?.pos ?? [0, 0];
+      const around = groups.filter((g) => { const [gx, gy, gw, gh] = rect(g); return x >= gx && y >= gy && x <= gx + gw && y <= gy + gh; })
+        .sort((a, b) => rect(a)[2] * rect(a)[3] - rect(b)[2] * rect(b)[3])[0] ?? null;
+      n.group = around;
+      return [n, [around ? groups.indexOf(around) : groups.length, y, x, iy, ix]];
+    }));
+    const compare = (p, q) => {
+      for (let i = 0; i < p.length; i++) if (p[i] !== q[i]) return p[i] - q[i];
+      return 0;
+    };
+    return [...nodes].sort((a, b) => compare(place.get(a), place.get(b)));
+  } catch {
+    return nodes; // frontend internals changed: the order ComfyUI gives
+  }
 }
 
 const fits = (a, b) => {
@@ -218,7 +264,7 @@ function preview(field) {
 }
 
 // Turns the API-format prompt into groups of settings, one group per node.
-function collectNodes(output, defs) {
+function collectNodes(output, defs, habits = new Set()) {
   const nodes = [];
   for (const [id, node] of Object.entries(output)) {
     const def = defs[node.class_type]?.input ?? {};
@@ -242,9 +288,10 @@ function collectNodes(output, defs) {
       f.label = exposed ? `${exposed.group} › ${exposed.name}` : titleOnly ? title : `${title} › ${name}`;
       f.shown = exposed?.name ?? name;
       f.suggested = !!exposed || isSuggested(node.class_type, f.input, f.kind); // exposed on purpose by the user
+      f.habit = habits.has(`${node.class_type}/${f.input}`); // shared before on this kind of node (see learnedTicks)
       if (exposed) title = exposed.group; // what the user sees on the canvas
     }
-    nodes.push({ id, title, classType: node.class_type, fields });
+    nodes.push({ id, title, classType: node.class_type, display: defs[node.class_type]?.display_name, fields });
   }
   return nodes;
 }
@@ -278,6 +325,8 @@ function injectStyles() {
     .phone-share .kind { font-size: 11px; border: 1px solid var(--border-color, #444); border-radius: 4px; padding: 0 4px; }
     .phone-share .preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .phone-share .more > summary { font-weight: 600; padding: 6px 0; }
+    .phone-share .canvas-group { margin: 12px 0 2px; font-size: 12px; font-weight: 600; letter-spacing: .03em;
+      text-transform: uppercase; color: var(--descrip-text, #999); }
     .phone-share .row.bypass > span:nth-child(2) { font-style: italic; }
     .phone-share footer { border-top: 1px solid var(--border-color, #444); }
     .phone-share footer .spacer { flex: 1; }
@@ -321,12 +370,14 @@ function nodeGroup(node, checked, bypassable, open) {
   const rows = node.fields.map((f, i) =>
     // The internal name too, when it differs: it tells similar-sounding settings apart.
     el("label", { className: "row" }, boxes[i],
-      el("span", {}, f.shown, f.shown !== f.input ? el("small", { className: "internal", textContent: f.input }) : ""),
+      el("span", {}, f.shown, sameName(f.shown, f.input) ? "" : el("small", { className: "internal", textContent: f.input })),
       el("span", { className: "kind", textContent: f.kind }), el("span", { className: "preview", textContent: preview(f) })));
   const bypassRow = el("label", { className: "row bypass" }, bypassBox, el("span", { textContent: "Bypass on phone" }),
     el("span", { className: "kind", textContent: "switch" }), bypassHint);
-  const summary = el("summary", {}, el("span", { textContent: node.title }),
-    el("small", { textContent: `${node.classType} · #${node.id}${node.pcOff ? " · bypassed on the PC: on the phone with a switch, off at first" : ""}` }), count);
+  // The node type only where the title doesn't already say it; the number tells nodes of the same name apart.
+  const renamed = node.title !== node.classType && node.title !== node.display;
+  const sub = [renamed && node.classType, `#${node.id}`, node.pcOff && "bypassed on the PC: on the phone with a switch, off at first"];
+  const summary = el("summary", {}, el("span", { textContent: node.title }), el("small", { textContent: sub.filter(Boolean).join(" · ") }), count);
   return { element: el("details", { open }, summary, ...rows, bypassRow), boxes, bypassBox, node };
 }
 
@@ -339,11 +390,12 @@ async function openShareDialog() {
     else alert(`${summary}\n${detail ?? ""}`);
   };
 
-  let base, full, pcOff, defs, shares;
+  let base, full, pcOff, defs, shares, habits;
   try {
-    [defs, shares] = await Promise.all([
+    [defs, shares, habits] = await Promise.all([
       fetch("/api/object_info").then((r) => r.json()),
       fetch(`${API}/workflows`).then((r) => r.json()),
+      fetch(`${API}/share-habits`).then((r) => (r.ok ? r.json() : []), () => []), // no suggestions from them: still fine
     ]);
     ({ base, full, pcOff } = await exportWorkflow(defs));
   } catch (err) {
@@ -375,7 +427,7 @@ async function openShareDialog() {
     bypassable = new Set(Object.keys(record.bypass ?? {}));
   }
 
-  const nodes = collectNodes(full.output, defs);
+  const nodes = learnedTicks(sortByCanvas(collectNodes(full.output, defs, new Set(habits))));
   nodes.forEach((n) => (n.pcOff = pcOff.has(n.id)));
   // Suggestions are ticked only on nodes that run on the PC; bypassed ones are listed, never ticked by themselves.
   if (!checked) checked = new Set(nodes.filter((n) => !n.pcOff).flatMap((n) => n.fields.filter((f) => f.suggested).map(keyOf)));
@@ -395,20 +447,23 @@ async function openShareDialog() {
   // Suggestions stay visible when updating a share, but only what was shared before is ticked.
   const picked = nodes.filter((n) => bypassable.has(n.id) || n.fields.some((f) => checked.has(keyOf(f)) || f.suggested));
   const rest = nodes.filter((n) => !picked.includes(n));
-  for (const n of picked) {
-    const g = nodeGroup(n, checked, bypassable, true);
-    allBoxes.push(...g.boxes);
-    groups.push(g);
-    list.append(g.element);
-  }
-  if (rest.length) {
-    const more = el("details", { className: "more" }, el("summary", { textContent: `More nodes (${rest.length})` }));
-    for (const n of rest) {
-      const g = nodeGroup(n, checked, bypassable, false);
+  // In canvas order, under the headings of the canvas groups (when the workflow has any).
+  const withGroups = nodes.some((n) => n.group);
+  const addNodes = (into, list, open) => {
+    let heading;
+    for (const n of list) {
+      const name = n.group?.title || (n.group ? "Group" : "Outside groups");
+      if (withGroups && name !== heading) into.append(el("h3", { className: "canvas-group", textContent: (heading = name) }));
+      const g = nodeGroup(n, checked, bypassable, open);
       allBoxes.push(...g.boxes);
       groups.push(g);
-      more.append(g.element);
+      into.append(g.element);
     }
+  };
+  addNodes(list, picked, true);
+  if (rest.length) {
+    const more = el("details", { className: "more" }, el("summary", { textContent: `More nodes (${rest.length})` }));
+    addNodes(more, rest, false);
     list.append(more);
   }
   // Notes: shown (and editable) on the phone below the settings, never applied to the workflow.
@@ -573,6 +628,11 @@ async function openShareDialog() {
 
 app.registerExtension({
   name: "ComfyUI-from-your-Phone.share",
-  commands: [{ id: "phone.share", label: "Share to phone", icon: "pi pi-mobile", function: openShareDialog }],
-  menuCommands: [{ path: ["File"], commands: ["phone.share"] }],
+  commands: [
+    { id: "phone.share", label: "Share to phone", icon: "pi pi-mobile", function: openShareDialog },
+    // The phone app here at the PC, the same as on the phone (dark unless chosen: app/settings.js).
+    { id: "phone.app", label: "Phone app", icon: "pi pi-mobile",
+      function: () => window.open("/phone/?pc=1", "comfy-phone") },
+  ],
+  menuCommands: [{ path: ["File"], commands: ["phone.share", "phone.app"] }],
 });

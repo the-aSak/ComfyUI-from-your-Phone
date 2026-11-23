@@ -3,7 +3,7 @@ import { $, api, audioThumb, describeFile, fileLabel, fileRef, h, keyboardOpen, 
 import { paintMask } from "./mask.js";
 import { pick } from "./picker.js";
 import { fieldMenu, snippetChips } from "./prompts.js";
-import { enableDrag, moveItem } from "./reorder.js";
+import { enableReorder, orderButtons } from "./reorder.js";
 import { showTasks } from "./tasks.js";
 
 const keyOf = (f) => `${f.node}/${f.input}`;
@@ -214,6 +214,26 @@ function numberInput(spec, value, kind, onChange) {
   return input;
 }
 
+// Digits after the point, as written ("0.25" -> 2, "1e-7" -> 7).
+const decimalsOf = (n) => {
+  const [, digits = "", exp] = /^-?\d*\.?(\d*)(?:e-(\d+))?$/i.exec(String(n)) ?? [];
+  return digits.length + Number(exp ?? 0);
+};
+
+/** −/+ beside a number field, like the image count beside Generate: by the field's step, rounded to the digits of
+ * the step or of the value, whichever has more (0.1 + 0.2 gives 0.3; 1 + 0.25 gives 1.25). The field checks the range. */
+function withStepper(input, label) {
+  const step = Number(input.step) > 0 ? Number(input.step) : 0.1; // "any": a decimal number without a step of its own
+  const nudge = (dir) => {
+    const value = Number(input.value) || 0;
+    input.value = Number((value + dir * step).toFixed(Math.max(decimalsOf(step), decimalsOf(value))));
+    input.dispatchEvent(new Event("change"));
+  };
+  return h("div", { className: "num-stepper" },
+    h("button", { className: "icon-btn", "aria-label": `Less ${label}`, textContent: "−", onclick: () => nudge(-1) }), input,
+    h("button", { className: "icon-btn", "aria-label": `More ${label}`, textContent: "+", onclick: () => nudge(1) }));
+}
+
 function toggle(checked, label, onChange) {
   const btn = h("button", { className: "switch", role: "switch", "aria-checked": String(checked), "aria-label": label });
   btn.addEventListener("click", () => {
@@ -321,14 +341,14 @@ function lorasControl(loras, loraOptions, onChange) {
     box.replaceChildren(
       ...(shown.length ? shown.map(row) : [h("p", { className: "muted", textContent: "No active LoRAs" })]),
       h("div", { className: "lora-actions" },
-        h("button", { className: "link-btn", textContent: "+ Add LoRA", onclick: async () => {
+        h("button", { className: "chip", textContent: "+ Add LoRA", onclick: async () => {
           const chosen = await pick("Add LoRA", loraOptions, null);
           if (chosen === undefined) return;
           items.push({ on: true, lora: chosen, strength: 1, visible: true });
           emit();
           render();
         } }),
-        hidden || showInactive ? h("button", { className: "link-btn", textContent: showInactive ? "Hide inactive" : `Show ${hidden} inactive`, onclick: () => {
+        hidden || showInactive ? h("button", { className: "chip", textContent: showInactive ? "Hide inactive" : `Show ${hidden} inactive`, onclick: () => {
           showInactive = !showInactive;
           if (!showInactive) items.forEach((l) => (l.visible = l.on));
           render();
@@ -383,7 +403,7 @@ function control(field, value, prompt, loraOptions) {
     }
     case "int":
     case "float":
-      return numberInput(spec, value, field.kind, onChange);
+      return withStepper(numberInput(spec, value, field.kind, onChange), field.label);
     case "bool":
       return toggle(!!value, field.label, onChange);
     case "combo":
@@ -630,23 +650,26 @@ function renderFields(loraOptions) {
   list.replaceChildren(...wf.fields.map((f) => {
     const id = `f-${keyOf(f).replace(/[^a-z0-9]/gi, "_")}`;
     const ctl = control(f, values[keyOf(f)], wf.prompt, loraOptions);
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(ctl?.tagName)) ctl.id = id;
+    const input = ctl?.classList.contains("num-stepper") ? ctl.querySelector("input") : ctl; // the label names the field
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(input?.tagName)) input.id = id;
     const off = values[BYPASS].includes(f.node);
     let nodeSwitch = null;
     if (wf.bypass?.[f.node]) {
       nodeSwitch = toggle(!off, `${f.label}: node on`, (on) => setBypassed(f.node, !on));
       nodeSwitch.classList.add("node-switch");
     }
+    // An on/off setting: its switch beside the label, as in Settings. Next to the node's own switch it stays below.
+    const inHead = f.kind === "bool" && !nodeSwitch;
+    if (inHead) ctl.classList.add("head-switch");
     const li = h("li", { className: `field${off ? " bypassed" : ""}` },
       h("div", { className: "field-head" },
         h("span", { className: "drag", "aria-hidden": "true", textContent: "⠿" }),
         h("label", { className: "field-label", for: id, textContent: f.label }),
         nodeSwitch,
+        inHead ? ctl : null,
         f.kind === "text" || f.kind === "string" ? fieldMenu(ctl, f.label) : null, // prompts and snippets
-        h("span", { className: "order-btns" },
-          h("button", { className: "icon-btn up", "aria-label": `Move ${f.label} up`, textContent: "↑", onclick: () => moveItem(li, -1, saveOrder) }),
-          h("button", { className: "icon-btn down", "aria-label": `Move ${f.label} down`, textContent: "↓", onclick: () => moveItem(li, 1, saveOrder) }))),
-      ctl && h("div", { className: "field-body" }, ctl, f.kind === "text" || f.kind === "string" ? snippetChips(ctl) : null));
+        orderButtons(f.label)),
+      ctl && !inHead && h("div", { className: "field-body" }, ctl, f.kind === "text" || f.kind === "string" ? snippetChips(ctl) : null));
     li.dataset.key = keyOf(f);
     li.dataset.node = f.node;
     return li;
@@ -739,7 +762,7 @@ async function generate() {
 }
 
 export function initEditor() {
-  enableDrag($("#field-list"), saveOrder);
+  enableReorder($("#field-list"), saveOrder);
   $("#reorder-btn").addEventListener("click", () => {
     const on = $("#field-list").classList.toggle("reordering");
     $("#reorder-btn").textContent = on ? "Done" : "Reorder";

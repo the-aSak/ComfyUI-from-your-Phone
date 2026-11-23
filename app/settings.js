@@ -1,13 +1,20 @@
 // Settings page (the gear in the top bar). Settings are kept on this phone only.
-import { $, api, setSetting, setting, toast } from "./api.js";
+import { $, api, PC, setSetting, setting, toast } from "./api.js";
 import { deleteAllImages, galleryInfo } from "./gallery.js";
 import { deleteAllOf, libraryReady, onLibraryChange, visible } from "./library.js";
 
 const prefersLight = matchMedia("(prefers-color-scheme: light)");
 
+// Unless chosen: "system" (follows the phone), dark on the PC (?pc, from ComfyUI's menu). Nothing is saved for that:
+// ComfyUI's own page shares this storage on a phone that opens it over Tailscale (Audit 11 #2).
+const themeChoice = () => setting("theme", PC ? "dark" : "system");
+
 /** "system" follows the phone; "light" / "dark" override it. */
 export function applyTheme() {
-  const theme = setting("theme", "system");
+  const accent = setting("accent"); // null: purple
+  if (accent) document.documentElement.dataset.accent = accent;
+  else delete document.documentElement.dataset.accent;
+  const theme = themeChoice();
   if (theme === "system") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
   const light = theme === "light" || (theme === "system" && prefersLight.matches);
@@ -73,8 +80,10 @@ async function showNotify() {
 const mb = (bytes) => `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
 
 export async function showSettings() {
-  const theme = setting("theme", "system");
+  const theme = themeChoice();
   for (const b of $("#theme-choice").children) b.setAttribute("aria-pressed", String(b.dataset.value === theme));
+  const accent = setting("accent", "purple");
+  for (const b of $("#accent-choice").children) b.setAttribute("aria-pressed", String(b.dataset.value === accent));
   $("#auto-copy").setAttribute("aria-checked", String(setting("copyImages") !== "off"));
   showNotify();
   await showDeleteCounts();
@@ -131,6 +140,13 @@ export function initSettings() {
     const value = e.target.closest(".seg")?.dataset.value;
     if (!value) return;
     setSetting("theme", value === "system" ? null : value);
+    applyTheme();
+    showSettings();
+  });
+  $("#accent-choice").addEventListener("click", (e) => {
+    const value = e.target.closest(".swatch")?.dataset.value;
+    if (!value) return;
+    setSetting("accent", value === "purple" ? null : value);
     applyTheme();
     showSettings();
   });
