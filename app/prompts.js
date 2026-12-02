@@ -1,6 +1,6 @@
 // The Prompts tab (prompts and snippets) and the ☰ menu on text fields that saves and uses them.
 import { $, closeOnBack, h, isoDateTime, openMenu, setSetting, setting, toast } from "./api.js";
-import { addEntry, byCategory, deleteEntry, editEntry, moveEntry, onLibraryChange, reorder, syncLibrary, syncState, visible } from "./library.js";
+import { addEntry, byCategory, deleteEntry, editEntry, libraryReady, moveEntry, onLibraryChange, reorder, syncLibrary, syncState, visible } from "./library.js";
 import { pick } from "./picker.js";
 import { enableReorder, keepingFocus, orderButtons } from "./reorder.js";
 
@@ -330,12 +330,48 @@ function setText(field, value, caret) {
 }
 
 /** The ☰ button for a text field (a textarea or a one-line input). */
-/** Asks for a name and keeps the text as a prompt (from a field, or what a text node showed). */
-export function saveAsPrompt(text) {
-  const name = prompt("Name of the prompt", firstWords(text));
-  if (name === null) return;
-  addEntry("prompt", text, name.trim());
-  toast("Saved to Prompts", "ok");
+/** Asks for a name and a category, and keeps the text as a prompt (from a field, or what a text node showed). The
+ * text is taken as it is now, and the field is left alone. A <dialog>: above everything else (keyboard and bars
+ * included), and the focus goes back where it was when it closes. The category chosen last is chosen again. */
+export async function saveAsPrompt(text) {
+  await libraryReady; // the categories
+  const NEW = "#new"; // never an id
+  const nameInput = h("input", { type: "text", value: firstWords(text), maxLength: 200, "aria-label": "Name" });
+  const catSelect = h("select", { "aria-label": "Category" });
+  const fill = (chosen) => {
+    const cats = visible("prompt-category");
+    catSelect.replaceChildren(h("option", { value: "", textContent: "No category" }),
+      ...cats.map((c) => h("option", { value: c.id, textContent: c.name })),
+      h("option", { value: NEW, textContent: "+ New category…" }));
+    category = catSelect.value = cats.some((c) => c.id === chosen) ? chosen : ""; // deleted meanwhile: none
+  };
+  let category;
+  fill(setting("promptCategory"));
+  catSelect.addEventListener("change", () => {
+    if (catSelect.value !== NEW) return void (category = catSelect.value);
+    const name = prompt("Name of the new prompt category")?.trim();
+    if (name) category = addEntry("prompt-category", "", name);
+    fill(category);
+  });
+  const cancel = h("button", { type: "button", className: "chip", textContent: "Cancel" });
+  const form = h("form", { method: "dialog" }, h("h3", { textContent: "Save as prompt" }), nameInput, catSelect,
+    h("div", { className: "dialog-buttons" }, cancel, h("button", { className: "chip primary-chip", value: "save", textContent: "Save" })));
+  const dialog = h("dialog", { className: "save-dialog", "aria-label": "Save as prompt" }, form);
+  cancel.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("keydown", (e) => e.stopPropagation()); // Escape closes this, not the viewer below too
+  const closeBack = closeOnBack(() => dialog.close()); // Android's back closes it, as with the other overlays
+  dialog.addEventListener("close", () => {
+    closeBack();
+    dialog.remove();
+    if (dialog.returnValue !== "save") return;
+    addEntry("prompt", text, nameInput.value.trim(), category);
+    setSetting("promptCategory", category || null);
+    const cat = visible("prompt-category").find((c) => c.id === category);
+    toast(`Saved to Prompts${cat ? ` · ${cat.name}` : ""}`, "ok");
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  nameInput.select(); // like the browser's own question did: type to replace, or keep it
 }
 
 export function fieldMenu(field, label) {

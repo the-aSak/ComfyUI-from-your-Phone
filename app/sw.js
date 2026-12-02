@@ -2,7 +2,7 @@
 // A module worker (app.js registers it so): it shares the PC's file addresses with the app (media.js).
 import { copyUrls, isVideo, PREFETCH } from "./media.js";
 
-const CACHE = "shell-v97";
+const CACHE = "shell-v102";
 const SHELL = ["./", "app.js", "api.js", "media.js", "editor.js", "gallery.js", "mask.js", "picker.js", "reorder.js", "settings.js", "library.js", "prompts.js", "tasks.js", "style.css",
   "vendor/photoswipe.esm.min.js", "vendor/photoswipe.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 const shellPaths = () => SHELL.map((p) => new URL(p, self.registration.scope).pathname);
@@ -12,10 +12,11 @@ self.addEventListener("install", (event) => {
   self.skipWaiting();
 });
 
-// The last workflow list, workflows and node descriptions from the PC, so they can be looked at while it's
-// away. Text only: pictures never go into a cache (the gallery keeps the phone's copies).
+// The last workflow list, workflows, node descriptions and task list from the PC, so they can be looked at while
+// it's away. Text only: pictures never go into a cache (the gallery keeps the phone's copies).
 const DATA = "data-v1"; // editor.js keepCopy updates it too
-const DATA_PATHS = [/\/phone\/api\/workflows$/, /\/phone\/api\/workflows\/[^/]+$/, /\/api\/object_info\/[^/]+$/];
+const DATA_PATHS = [/\/phone\/api\/workflows$/, /\/phone\/api\/workflows\/[^/]+$/, /\/api\/object_info\/[^/]+$/,
+  /\/phone\/api\/jobs$/]; // the task list: see dataFromPcOrCopy
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
@@ -79,7 +80,9 @@ const visibleWindow = async () => (await self.clients.matchAll({ type: "window",
   .some((w) => w.visibilityState === "visible" && w.url.startsWith(self.registration.scope));
 
 // The push says nothing, so each one takes the newest finished job that no other push took and that has no
-// notification yet: two jobs finishing within a second both get theirs. Pushes run side by side in one worker.
+// notification yet: two jobs finishing within a second both get theirs. (Not the oldest: a job whose notification
+// was tapped, or that finished with the app open, has none, and would take the new one's.) The gallery files the
+// copies in the order the jobs finished itself. Pushes run side by side in one worker.
 const taken = new Set();
 
 self.addEventListener("push", (event) => {
@@ -102,13 +105,13 @@ self.addEventListener("push", (event) => {
         const tags = new Set(shown.map((n) => n.tag));
         // None left (a push the PC sent twice, say): the newest, as before; its notification is replaced.
         const recent = (d) => Date.now() / 1000 - d.at < 600; // finished in the last 10 minutes
-        const latest = done.find((d) => recent(d) && !taken.has(d.job.id) && !tags.has(d.job.id)) ?? done[0];
-        if (latest) taken.add(latest.job.id);
-        if (latest && recent(latest)) {
-          title = latest.job.name;
-          tag = latest.job.id; // one notification per job, replaced rather than stacked
-          body = describe(latest.job);
-          await Promise.race([prefetchCopies(latest.job).catch(() => {}),
+        const next = done.find((d) => recent(d) && !taken.has(d.job.id) && !tags.has(d.job.id)) ?? done[0];
+        if (next) taken.add(next.job.id);
+        if (next && recent(next)) {
+          title = next.job.name;
+          tag = next.job.id; // one notification per job, replaced rather than stacked
+          body = describe(next.job);
+          await Promise.race([prefetchCopies(next.job).catch(() => {}),
             new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())))]);
           if (await visibleWindow()) return; // opened meanwhile
         }
@@ -119,22 +122,34 @@ self.addEventListener("push", (event) => {
   })());
 });
 
+// A tapped notification opens the app on its job (app.js openFromNotification). The target is also kept for the
+// app to pick up when it shows: a message to an app Android had put to sleep is lost, and it would then open
+// wherever it was last (Workflows, after Generate).
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
+  const target = { job: event.notification.tag === "phone" ? null : event.notification.tag, at: Date.now() };
   event.waitUntil((async () => {
     const windows = (await self.clients.matchAll({ type: "window", includeUncontrolled: true }))
       .filter((w) => w.url.startsWith(self.registration.scope)); // the app, not ComfyUI's page
-    if (!windows.length) return self.clients.openWindow(new URL("#tasks", self.registration.scope).href);
-    windows[0].postMessage({ open: "#tasks" });
-    return windows[0].focus();
+    const shown = windows.length ? windows[0].focus() : self.clients.openWindow(new URL("#tasks", self.registration.scope).href);
+    await caches.open(DATA).then((cache) => cache.put(new URL("notification-target", self.registration.scope),
+      new Response(JSON.stringify(target)))).catch(() => {});
+    windows[0]?.postMessage({ open: target });
+    return shown;
   })());
 });
 
-/** Workflow data: from the PC when it answers (and kept); otherwise the kept copy, marked as such. */
+// The task list is asked for every 1.5 to 8 s: kept at most every 30 s (not hundreds of KB a minute to the
+// phone's storage), and the PC gets longer to answer, so one slow answer doesn't put the whole app offline.
+const JOBS_PATH = /\/phone\/api\/jobs$/;
+let jobsKeptAt = 0;
+
+/** Workflow data and the task list: from the PC when it answers (and kept); otherwise the kept copy, marked as such. */
 async function dataFromPcOrCopy(request) {
+  const isJobs = JOBS_PATH.test(new URL(request.url).pathname);
   try {
     const res = await Promise.race([fetch(request),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("PC asleep")), 5000))]);
+      new Promise((_, reject) => setTimeout(() => reject(new Error("PC asleep")), isJobs ? 15_000 : 5000))]);
     // Deleted on the PC: so is the copy, and the app learns it's gone. Only the node's own 404 says so; any other
     // (ComfyUI runs, this node didn't load) counts as "PC away", and the copy stays.
     if (res.status === 404 && res.headers.get("X-Phone-Gone")) {
@@ -142,6 +157,10 @@ async function dataFromPcOrCopy(request) {
       return res;
     }
     if (!res.ok) throw new Error(`HTTP ${res.status}`); // 502: PC on, ComfyUI off
+    if (isJobs) {
+      if (Date.now() - jobsKeptAt < 30_000) return res;
+      jobsKeptAt = Date.now();
+    }
     const copy = res.clone();
     caches.open(DATA).then((cache) => cache.put(request, copy));
     return res;

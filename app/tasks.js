@@ -42,7 +42,7 @@ function live(job) {
     if (job.cancelled) parts.push("cancelling…");
     else if (job.paused) parts.push("pauses after this image");
   } else if (!isFinished(job)) {
-    parts.push(job.paused ? "Paused" : "Waiting");
+    parts.push(job.paused ? (job.restarted ? "Paused: ComfyUI restarted" : "Paused") : "Waiting");
   } else if (done === runs.length) {
     parts.push("Done");
   } else {
@@ -112,6 +112,11 @@ function jobCard(job) {
     </li>`;
 }
 
+/** Draws the list anew, pictures included: after the PC was away, the ones it couldn't send load now. */
+export function redrawTasks() {
+  if (jobs.length) render();
+}
+
 function render() {
   if ($("#queue-list .dragging")) return void (lastSignature = ""); // a card being dragged: the next poll draws it all
   const queue = jobs.filter((j) => !isFinished(j)).reverse(); // the order they run in
@@ -132,7 +137,7 @@ function render() {
   $("#cancel-all").disabled = !open.length;
 }
 
-function setQueueReordering(on) {
+export function setQueueReordering(on) {
   $("#queue-list").classList.toggle("reordering", on);
   $("#queue-reorder").textContent = on ? "Done" : "Reorder";
 }
@@ -369,6 +374,8 @@ export function initTasks() {
     const job = card && jobs.find((j) => j.id === card.dataset.id);
     if (!job) return;
     const btn = e.target.closest("[data-action]");
+    // Greyed out offline: they need the PC.
+    if (btn && (btn.closest(".job-controls") || btn.dataset.action === "remove") && document.body.classList.contains("offline")) return;
     if (btn) return act(job, btn.dataset.action);
     if (e.target.closest(".job-peek")) return openSettings(job);
     const text = e.target.closest(".text-result");
@@ -382,9 +389,11 @@ export function initTasks() {
     // Already in the gallery: its viewer, with details, sharing and Use again (Back returns here).
     if (await openInGallery(img.key, images.map((i) => i.key))) return;
     if (thumb.classList.contains("gone")) return toast("Deleted on the PC, and there's no copy on this phone", "bad");
+    if (thumb.classList.contains("away")) return toast("Not on this phone, and the PC is offline", "bad");
     openViewer(job, img);
   });
-  // A preview that won't load: if the PC answers that the file is gone, say so instead of a broken picture.
+  // A preview that won't load: if the PC answers that the file is gone, say so instead of a broken picture. The PC
+  // away: the gallery's copy, or a tile saying there's none (redrawTasks tries the PC again once it's back).
   $("#view-tasks").addEventListener("error", async (e) => {
     const thumb = e.target.tagName === "IMG" && e.target.closest(".thumbs .thumb");
     const job = thumb && jobs.find((j) => j.id === thumb.closest(".job")?.dataset.id);
@@ -392,6 +401,13 @@ export function initTasks() {
     if (!img) return;
     const ownCopy = e.target.src.startsWith("blob:"); // the gallery's copy failed too
     const status = ownCopy ? 404 : await fetch(originalUrl(img), { method: "HEAD" }).then((r) => r.status, () => 0); // 0: PC away
+    if (status === 0 || status >= 502) { // no connection, or Tailscale there but ComfyUI not
+      const copy = await galleryThumb(img.key);
+      if (copy) return void (e.target.src = copy);
+      thumb.classList.add("away");
+      thumb.setAttribute("aria-label", `${thumb.getAttribute("aria-label")}, not on this phone, PC offline`);
+      return;
+    }
     if (status !== 404 || thumb.classList.contains("gone")) return;
     const copy = !ownCopy && await galleryThumb(img.key);
     if (copy) return void (e.target.src = copy); // gone from the PC, but the gallery still has it

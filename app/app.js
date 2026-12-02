@@ -1,11 +1,11 @@
 import { $, api, esc, isoDate, toast } from "./api.js";
 import { flushPending, initEditor, leaveEditor, showWorkflow } from "./editor.js";
-import { initGallery, leaveGallery, showGallery } from "./gallery.js";
+import { afterNextSync, initGallery, leaveGallery, showFinished, showGallery } from "./gallery.js";
 import { syncLibrary } from "./library.js";
 import { initPrompts, leavePrompts, showPrompts } from "./prompts.js";
 import { enableReorder, orderButtons } from "./reorder.js";
 import { initSettings, showSettings } from "./settings.js";
-import { initTasks, showTasks, stopTasks } from "./tasks.js";
+import { initTasks, redrawTasks, setQueueReordering, showTasks, stopTasks } from "./tasks.js";
 
 const TABS = ["workflows", "prompts", "tasks", "gallery"]; // in the order of the tab bar
 let offlineState = "checking…";
@@ -109,15 +109,22 @@ function setConn(ok, text) {
   // phone until the PC is back); order, name, reset, delete and Generate need the PC.
   const offline = text === "Offline";
   document.body.classList.toggle("offline", offline);
-  for (const el of [$(".editor-actions"), $("#rename-btn"), $("#workflow-reorder")]) el.inert = offline;
+  for (const el of [$(".editor-actions"), $("#rename-btn"), $("#workflow-reorder"), $("#queue-bar"), $("#queue-reorder"),
+    $("#clear-finished")]) el.inert = offline;
   $("#generate-btn").disabled = offline;
   if (offline) {
+    wasOffline = true;
     setReordering(false);
+    setQueueReordering(false);
     $("#field-list").classList.remove("reordering");
     $("#reorder-btn").textContent = "Reorder";
   }
-  if (ok) flushPending();
+  if (!ok) return;
+  flushPending();
+  if (wasOffline) redrawTasks(); // the pictures the PC couldn't send while it was away
+  wasOffline = false;
 }
+let wasOffline = false; // since the PC was last there ("Connecting…" comes in between)
 
 async function checkConnection() {
   const card = $("#status-card");
@@ -198,17 +205,54 @@ document.addEventListener("visibilitychange", () => {
   showTasks();
   syncLibrary(); // prompts changed on another device, or here while the PC was away
   if (currentView === "workflows") loadWorkflows();
+  pendingNotification();
 });
+
+// A tapped notification (sw.js): Tasks at once; its image (one) or the gallery (several) instead, once they're
+// all in the gallery. Not while still copying after 20 s, nor when deleted there: then Tasks stays. Nor once you
+// tap or type anything meanwhile: then you stay where you are.
+let lastTapped = 0;
+async function openFromNotification({ job: id, at } = {}) {
+  if (!at || at <= lastTapped || Date.now() - at > 60_000) return; // each tap once (message and kept copy)
+  lastTapped = at;
+  location.hash = "#tasks";
+  if (!id) return;
+  let touched = false;
+  const stop = new AbortController();
+  for (const type of ["pointerdown", "keydown"]) addEventListener(type, () => (touched = true), { capture: true, signal: stop.signal });
+  try {
+    const job = (await api("api/jobs")).find((j) => j.id === id);
+    const deadline = Date.now() + 20_000;
+    // Looked at now and after each copying round.
+    while (job && !touched && location.hash === "#tasks" && !(await showFinished(job))) {
+      const left = deadline - Date.now();
+      if (left <= 0) return;
+      await Promise.race([afterNextSync(), new Promise((resolve) => setTimeout(resolve, left))]);
+    }
+  } catch { /* PC not reachable: Tasks says so */ } finally {
+    stop.abort();
+  }
+}
+async function pendingNotification() {
+  try {
+    const cache = await caches.open("data-v1"); // DATA in sw.js
+    const url = new URL("notification-target", location.href);
+    const res = await cache.match(url);
+    if (!res) return;
+    await cache.delete(url);
+    openFromNotification(await res.json());
+  } catch { /* no caches here (private mode): the message alone */ }
+}
 
 route();
 checkConnection();
 if (currentView !== "tasks") showTasks();
 if (currentView !== "prompts") syncLibrary();
+pendingNotification();
 
 if ("serviceWorker" in navigator) {
-  // A tapped notification brings the open app to Tasks.
   navigator.serviceWorker.addEventListener("message", (e) => {
-    if (e.data?.open) location.hash = e.data.open;
+    if (e.data?.open) openFromNotification(e.data.open);
   });
   navigator.serviceWorker.register("sw.js", { type: "module" }) // it imports media.js
     .then(() => setOfflineState("ready"))

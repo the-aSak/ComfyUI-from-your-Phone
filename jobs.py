@@ -452,11 +452,19 @@ class JobQueue:
             except OSError:
                 pass
             return []
+        # Unfinished jobs come back paused: if one of them brought ComfyUI down, it doesn't start again by itself.
+        # The image that was generating starts over; a job being cancelled is cancelled, an image being skipped skipped.
         for job in jobs:
-            for run in job["runs"]:
-                if run["status"] in ("queued", "running"):
-                    # shortcut: unfinished runs are dropped on restart, resume them if that turns out to matter
-                    run.update(status="error", error="Interrupted (ComfyUI restarted)")
+            unfinished = [r for r in job["runs"] if r["status"] in ("queued", "running")]
+            for run in unfinished:
+                if job.get("cancelled") or run.get("skip"):
+                    run.update(status="cancelled", finished=time.time())
+                else:
+                    run.update(status="queued", prompt_id=None, started=None)
+            if not job.get("cancelled") and any(r["status"] == "queued" for r in job["runs"]):
+                if not job.get("paused"):
+                    job["restarted"] = True  # "Paused: ComfyUI restarted"; one you paused yourself stays "Paused"
+                job["paused"] = True
         return jobs
 
     def _save(self):
@@ -542,6 +550,7 @@ class JobQueue:
         if is_finished(job):
             raise ValueError("this job has already finished")
         job["paused"] = paused
+        job.pop("restarted", None)  # "Paused: ComfyUI restarted" until it's resumed or paused anew
         self._save()
         if not paused:
             self._kick()
@@ -549,6 +558,7 @@ class JobQueue:
     def cancel(self, job_id):
         job = self._find(job_id)
         job["cancelled"] = True  # the worker stops a running image within a second
+        job.pop("restarted", None)
         for run in job["runs"]:
             if run["status"] == "queued":
                 run.update(status="cancelled", finished=time.time())

@@ -246,6 +246,12 @@ input:disabled { opacity: .5; }
   cursor: pointer;
 }
 .primary:disabled { opacity: .6; }
+/* A small question in a window of its own ("Save as prompt"). */
+.save-dialog { width: min(92vw, 420px); border: 0; border-radius: var(--radius); padding: 16px; background: var(--surface); color: var(--text); }
+.save-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+.save-dialog form { display: grid; gap: 12px; }
+.save-dialog h3 { margin: 0; }
+.dialog-buttons { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 .chip:disabled { opacity: .45; cursor: default; }
 .chip.danger { color: var(--bad); }
 
@@ -380,9 +386,10 @@ body.keyboard .generate-bar, body.keyboard .select-bar { bottom: 0; }
 .peek { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; }
 .peek b { font-weight: 600; color: var(--muted); }
 .thumb { position: relative; }
-.thumb.gone { display: grid; place-items: center; padding: 6px; color: var(--muted); font-size: 12px; }
-.thumb.gone img, .thumb.gone::after { display: none; }
+.thumb:is(.gone, .away) { display: grid; place-items: center; padding: 6px; color: var(--muted); font-size: 12px; }
+.thumb:is(.gone, .away) img, .thumb:is(.gone, .away)::after { display: none; }
 .thumb.gone::before { content: "Deleted on PC"; }
+.thumb.away::before { content: "Not on phone\A PC offline"; white-space: pre; text-align: center; }
 .thumb.video::after {
   content: "\25B6"; position: absolute; right: 6px; bottom: 6px; width: 26px; height: 26px; border-radius: 50%;
   display: grid; place-items: center; font-size: 11px; color: #fff; background: rgb(0 0 0 / .55);
@@ -663,6 +670,8 @@ audio.media-preview { display: block; width: 100%; }
 .offline-note { display: none; margin: 0 0 12px; font-size: 14px; }
 body.offline .offline-note { display: block; }
 body.offline .editor-actions { opacity: .6; } /* inert: needs the PC */
+body.offline :is(.queue-bar, .job-controls, #queue-reorder, #clear-finished, .job [data-action="remove"]) {
+  opacity: .5; pointer-events: none; } /* inert or ignored by tasks.js: they need the PC */
 
 /* ---------- on the PC ---------- */
 /* A wide screen: one column in the middle, the bars with it. */

@@ -16,13 +16,15 @@ export function h(tag, props = {}, ...children) {
 
 /**
  * Lets Android's Back button close an overlay instead of leaving the page. onBack runs when Back is
- * pressed; call the returned function when the overlay closes another way.
+ * pressed; call the returned function when the overlay closes another way. Overlays can lie on top of each other
+ * (Save as prompt over a text viewer): each has its own history entry, and stays open while history is back on it.
  */
 export function closeOnBack(onBack) {
-  history.pushState({ overlay: true }, "");
+  const id = `${Date.now()}-${Math.random()}`;
+  history.pushState({ overlay: id }, "");
   let open = true;
   const onPop = () => {
-    if (!open) return;
+    if (!open || history.state?.overlay === id) return; // the one above closed, this one is on top again
     open = false;
     removeEventListener("popstate", onPop);
     onBack();

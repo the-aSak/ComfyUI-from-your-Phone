@@ -126,7 +126,10 @@ class Push:
         sent = 0
         try:
             for endpoint in list(self.endpoints):
-                headers = {"TTL": "3600", "Urgency": "normal", "Authorization": self.authorization(endpoint)}
+                # high: delivered at once, also to a phone lying asleep (Android holds back "normal" ones until it
+                # wakes, so the notification only came on unlocking). One push per finished task, always with a
+                # notification unless the app is open, so the push service has no reason to demote it.
+                headers = {"TTL": "3600", "Urgency": "high", "Authorization": self.authorization(endpoint)}
                 try:
                     async with session.post(endpoint, data=b"", headers=headers) as res:
                         if res.status in (404, 410):  # the phone turned it off or the subscription ran out

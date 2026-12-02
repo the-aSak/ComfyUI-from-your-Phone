@@ -200,21 +200,45 @@ const dropPrefetched = (item) => caches.open(PREFETCH)
     .map((url) => cache.delete(new URL(url, location.href)))))
   .catch(() => {});
 
+// Waiting for the next copying round to end (a tapped notification waits for its images).
+const syncWaiting = [];
+const syncDone = () => syncWaiting.splice(0).forEach((resolve) => resolve());
+export const afterNextSync = () => new Promise((resolve) => syncWaiting.push(resolve));
+
+/** A tapped notification: true if all images of the job are in the gallery, which then shows them (one in the
+ * viewer, several in the grid); false leaves it to Tasks (still copying, deleted, or copying off). */
+export async function showFinished(job) {
+  const keys = outputs(job).map((o) => o.key);
+  await loaded;
+  if (!keys.length || !keys.every((k) => images.some((r) => r.key === k))) return false;
+  if (location.hash !== "#gallery") {
+    const shown = new Promise((resolve) => addEventListener("hashchange", resolve, { once: true }));
+    location.hash = "#gallery";
+    await shown; // app.js has drawn the gallery: the viewer opens over it
+  }
+  if (keys.length === 1) await openInGallery(keys[0]);
+  return true;
+}
+
 /** Copies images of finished runs that aren't on the phone yet, unless turned off in Settings. Turned on
  * again, only those finished since then (older ones are added by hand from Tasks). Called with every job list. */
 export async function syncImages(jobs) {
   const copy = setting("copyImages"); // null: on (the default), "off", or when it was turned on again
   tellWorker(copy);
   cleanPrefetched();
-  if (copy === "off") return;
+  if (copy === "off") return syncDone();
   const since = Number(copy ?? 0) / 1000;
   await loaded;
   if (syncRun) return;
-  syncRun = copyNew(jobs.flatMap(outputs).filter((item) => (item.run.finished ?? 0) >= since));
+  // In the order the images were made (not the list's: a paused job keeps its early place), so the gallery fills
+  // that way, and a repeat comes after the run that made its file.
+  syncRun = copyNew(jobs.flatMap(outputs).filter((item) => (item.run.finished ?? 0) >= since)
+    .sort((a, b) => (a.run.finished ?? 0) - (b.run.finished ?? 0)));
   try {
     await syncRun;
   } finally {
     syncRun = null;
+    syncDone();
   }
 }
 
@@ -222,8 +246,6 @@ let noRoom = false; // the phone's storage is full: no more copying until the ap
 
 async function copyNew(todo) {
   const detailsByJob = new Map();
-  // New files first: the list is newest first, so a repeat would otherwise come before the run that made its file.
-  todo.sort((a, b) => !!a.img.again - !!b.img.again);
   for (const item of todo) {
     if (noRoom) return;
     if (known.has(item.key) || failed.has(item.key)) continue;

@@ -55,12 +55,12 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
   ComfyUI's `input` and `output` folders, newest first, so the clip you just made is right at the top.
 - Dynamic prompts like `{red|blue|green}` and `//` comments, rolled for each image as ComfyUI does.
 - Reorder, rename, reset to the PC's values. Pick how many images, tap **Generate**.
-- Works offline too: look at the workflows you opened on this phone before and change values; they go to the PC
-  when it's back.
 
 **Tasks**
 - Progress, time left, a live preview. Pause, resume, skip an image, cancel, reorder; or pause, resume and cancel
   the whole queue at once. A waiting task shows the start of its prompt; tap it for all its settings.
+- Unfinished tasks survive a restart of ComfyUI: they come back paused (an image that was generating starts
+  over), so you choose when they go on.
 - Text results (an LLM's answer, say) with Copy, Share and Save as prompt.
 
 **Gallery**
@@ -79,7 +79,10 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
 
 **And**
 - Optional notifications when your images are ready; with copying to the gallery on, they come once the copies are
-  on the phone (up to 75 seconds later). Light and dark theme. Swipe between tabs.
+  on the phone (up to 75 seconds later). Tapping one opens the image (or the gallery, for several), or Tasks
+  while they aren't in the gallery. Light and dark theme, six accent colors. Swipe between tabs.
+- Much of it works without the PC: workflows you opened before, the gallery, your prompts and snippets, and the
+  task list as last seen (more under *How it works → Without the PC*).
 
 <p align="center">
   <img src="docs/images/viewer.webp" width="18.5%" alt="An image in the gallery viewer">
@@ -190,8 +193,15 @@ come back by itself: generate it again, or add it from Tasks while its task is s
 **Use again.** Each image remembers how it was made. **Use again** turns that into a new workflow, placed
 below the one it came from. If that one was deleted, the new workflow goes to the end of the list.
 
-**Offline.** Workflows you opened on this phone before can be viewed and changed without the PC. The changes
-go to the PC when it's back. Generating needs the PC.
+**Without the PC** (asleep, ComfyUI closed, or no signal). The app says "Offline" at the top and greys out what
+needs the PC.
+- **Workflows:** the ones you opened on this phone before. Change values; they go to the PC when it's back.
+  Generating, renaming, reordering, reset and delete need the PC.
+- **Tasks:** the list as last seen, with the gallery's copies of its pictures. Pausing, resuming, cancelling,
+  reordering and Add to gallery need the PC; once it's back, Tasks loads afresh.
+- **Gallery:** all of it, Share included. Save as original falls back to the WebP copy.
+- **Prompts & snippets:** all of it; changes reach your other devices once the PC is back.
+- **Notifications** need the PC, and its internet connection.
 
 **Prompts & snippets.** The library belongs to the phones; the PC keeps a backup and passes changes on to your
 other devices. When two devices change the same prompt, the newer change wins, by each device's clock.
