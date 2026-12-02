@@ -2,7 +2,7 @@
 // A module worker (app.js registers it so): it shares the PC's file addresses with the app (media.js).
 import { copyUrls, isVideo, PREFETCH } from "./media.js";
 
-const CACHE = "shell-v102";
+const CACHE = "shell-v103";
 const SHELL = ["./", "app.js", "api.js", "media.js", "editor.js", "gallery.js", "mask.js", "picker.js", "reorder.js", "settings.js", "library.js", "prompts.js", "tasks.js", "style.css",
   "vendor/photoswipe.esm.min.js", "vendor/photoswipe.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 const shellPaths = () => SHELL.map((p) => new URL(p, self.registration.scope).pathname);
@@ -44,12 +44,12 @@ function describe(job) {
   return ok ? `${what(ok)} ready, ${failed} failed` : `Failed: ${job.runs.find((r) => r.error)?.error ?? "error"}`;
 }
 
-// ---------- gallery copies before the notification ----------
-// With copying on, the notification waits until the gallery copies of the finished job are on the phone (at
-// most PREFETCH_LIMIT): opening the app then only files them, instead of fetching big pictures first.
-// Chrome stops a worker that takes longer than 90 s for a push, notification or not (kPushEventTimeoutSeconds),
-// so this stays well below, leaving room for asking the PC what finished and showing the notification.
-const PREFETCH_LIMIT = 75_000; // ms, from the start of the push (asking the PC what finished counts too)
+// ---------- gallery copies right after the notification ----------
+// With copying on, the push goes on to fetch the gallery copies of the finished job (at most PREFETCH_LIMIT), so
+// opening the app only files them. The notification comes first: a sleeping phone may not give a push that long
+// (one job wasn't notified while the PC, busy with the next, was slow to send its pictures), and Chrome stops a
+// push after 90 s (kPushEventTimeoutSeconds).
+const PREFETCH_LIMIT = 75_000; // ms, from the start of the push
 const KEEP_PREFETCHED = 24 * 3600_000; // ms: fetched, but the gallery never took it (it copied by itself meanwhile)
 const settingUrl = () => new URL("copy-setting", self.registration.scope).href;
 
@@ -93,10 +93,11 @@ self.addEventListener("push", (event) => {
     let title = "Comfy Phone";
     let body = test ? "Notifications work." : "Your images are ready.";
     let tag = "phone";
+    let prefetch = null; // the job whose copies to fetch once the notification is out
     if (!test) {
       try {
         const [res, shown] = await Promise.all([fetch(new URL("api/jobs", self.registration.scope),
-          { cache: "no-store", signal: AbortSignal.timeout(Math.max(0, deadline - Date.now())) }),
+          { cache: "no-store", signal: AbortSignal.timeout(15_000) }), // slower: the plain message, now
           self.registration.getNotifications()]);
         const done = (await res.json())
           .filter((j) => !j.cancelled && j.runs.every((r) => FINISHED.includes(r.status)))
@@ -111,14 +112,17 @@ self.addEventListener("push", (event) => {
           title = next.job.name;
           tag = next.job.id; // one notification per job, replaced rather than stacked
           body = describe(next.job);
-          await Promise.race([prefetchCopies(next.job).catch(() => {}),
-            new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())))]);
-          if (await visibleWindow()) return; // opened meanwhile
+          prefetch = next.job;
         }
       } catch { /* PC not reachable from here right now: the plain message */ }
     }
     testUntil = 0;
     await self.registration.showNotification(title, { body, tag, icon: "icon-192.png" });
+    // Tapped before the copies are here: the app shows Tasks and moves to the picture once it is (app.js).
+    if (prefetch) {
+      await Promise.race([prefetchCopies(prefetch).catch(() => {}),
+        new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())))]);
+    }
   })());
 });
 
@@ -176,7 +180,7 @@ async function dataFromPcOrCopy(request) {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== location.origin) return;
-  // A gallery copy fetched before the notification. gallery.js fetches its copies with no-store; pictures on
+  // A gallery copy fetched with the notification. gallery.js fetches its copies with no-store; pictures on
   // screen (and a video's ranges) never come from here.
   if (event.request.cache === "no-store" && /\/api\/(thumb|original)$/.test(url.pathname) && !event.request.headers.has("Range")) {
     return event.respondWith(caches.match(event.request, { cacheName: PREFETCH }).then((hit) => hit ?? fetch(event.request)));

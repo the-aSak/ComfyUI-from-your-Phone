@@ -167,7 +167,7 @@ async function copyImage({ key, job, run, img }, detailsByJob) {
 
 const outputs = (job) => job.runs.flatMap((run) => run.outputs.map((img, i) => ({ key: `${job.id}:${run.index}:${i}`, job, run, img })));
 
-// sw.js fetches new copies before the notification, so they're here when the app opens; it needs the Settings
+// sw.js fetches new copies when it shows the notification, so they're here when the app opens; it needs the Settings
 // switch for that, which it can't read itself. Turned off: what it fetched is dropped.
 let told;
 function tellWorker(copy) {

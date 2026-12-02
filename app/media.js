@@ -1,5 +1,5 @@
 // File addresses on the PC, shared by the app and its service worker (sw.js): both must ask for exactly the
-// same files, so the worker can fetch a gallery copy before the notification and the gallery finds it.
+// same files, so the worker can fetch a gallery copy when it notifies and the gallery finds it.
 
 // v: the job an output belongs to. ComfyUI starts reusing file names once its output folder is emptied;
 // the job id keeps every picture's address unique.

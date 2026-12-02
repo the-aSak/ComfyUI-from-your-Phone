@@ -78,9 +78,9 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
   and "Insert snippets…" puts snippets in at the cursor.
 
 **And**
-- Optional notifications when your images are ready; with copying to the gallery on, they come once the copies are
-  on the phone (up to 75 seconds later). Tapping one opens the image (or the gallery, for several), or Tasks
-  while they aren't in the gallery. Light and dark theme, six accent colors. Swipe between tabs.
+- Optional notifications when your images are ready; with copying to the gallery on, the phone starts fetching
+  the copies right away. Tapping one opens the image (or the gallery, for several), or Tasks while they aren't in
+  the gallery yet. Light and dark theme, six accent colors. Swipe between tabs.
 - Much of it works without the PC: workflows you opened before, the gallery, your prompts and snippets, and the
   task list as last seen (more under *How it works → Without the PC*).
 
