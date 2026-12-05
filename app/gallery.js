@@ -299,6 +299,7 @@ export async function addToGallery(job, key) {
  * series: the keys of all images of its job; ones still being copied are waited for, so the viewer has them all. */
 export async function openInGallery(key, series = [key]) {
   await loaded;
+  if (known.has(key) && !images.some((r) => r.key === key)) return false; // deleted here: nothing to wait for
   if (syncRun && series.some((k) => !images.some((r) => r.key === k))) {
     toast("Copying the images to the gallery…");
     await syncRun;

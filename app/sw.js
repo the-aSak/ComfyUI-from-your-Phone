@@ -2,7 +2,7 @@
 // A module worker (app.js registers it so): it shares the PC's file addresses with the app (media.js).
 import { copyUrls, isVideo, PREFETCH } from "./media.js";
 
-const CACHE = "shell-v103";
+const CACHE = "shell-v104";
 const SHELL = ["./", "app.js", "api.js", "media.js", "editor.js", "gallery.js", "mask.js", "picker.js", "reorder.js", "settings.js", "library.js", "prompts.js", "tasks.js", "style.css",
   "vendor/photoswipe.esm.min.js", "vendor/photoswipe.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 const shellPaths = () => SHELL.map((p) => new URL(p, self.registration.scope).pathname);
