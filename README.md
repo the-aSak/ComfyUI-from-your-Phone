@@ -108,11 +108,12 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
 
 ## Installation
 
-1. **The custom node.** In ComfyUI's `custom_nodes` folder:
+1. **The custom node.** In ComfyUI-Manager, search for **ComfyUI from your Phone** (`phone-remote` in the Comfy
+   Registry) and install it. Or, in ComfyUI's `custom_nodes` folder:
    ```
    git clone https://github.com/the-aSak/ComfyUI-from-your-Phone
    ```
-   (Or download the ZIP and unpack it there.) Restart ComfyUI. <!-- TODO: ComfyUI-Manager / Registry once listed -->
+   (Or download the ZIP and unpack it there.) Restart ComfyUI.
 
    Notifications need the Python packages `PyJWT` and `cryptography`. ComfyUI-Manager brings them along, so if
    you use it, you're set. Otherwise everything else works without them, and turning notifications on tells you
@@ -248,12 +249,13 @@ you want to keep. Uninstalling the app, or clearing Chrome's data for the PC's a
 
 ## Updating
 
-`git pull` in the node's folder (or unpack the new ZIP over it), then restart ComfyUI. The app on the phone
+Update it in ComfyUI-Manager, or `git pull` in the node's folder (or unpack the new ZIP over it), then restart
+ComfyUI. The app on the phone
 updates the next time you open it. Your data in `data/` stays.
 
 ## Uninstalling
 
-1. Delete the node's folder in `custom_nodes`, then restart ComfyUI. This also deletes its `data/` folder.
+1. Uninstall it in ComfyUI-Manager, or delete the node's folder in `custom_nodes`, then restart ComfyUI. This also deletes its `data/` folder.
    (Your images in `output`, and the uploads in `input/phone`, stay.)
 2. `tailscale serve reset` on the PC stops sharing ComfyUI in your tailnet.
 3. Uninstall the app on the phone. This deletes its gallery and prompt library.
