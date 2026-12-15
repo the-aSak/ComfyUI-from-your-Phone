@@ -1,0 +1,20 @@
+[project]
+name = "phone-remote"  # the Comfy Registry id: can't be changed once published
+description = "Use ComfyUI from your phone: share any workflow, change its settings, queue images and get the results in a gallery on the phone, over your own Tailscale network."
+version = "1.0.0"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+classifiers = ["Operating System :: OS Independent"]
+dynamic = ["dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
+[project.urls]
+Repository = "https://github.com/the-aSak/ComfyUI-from-your-Phone"
+"Bug Tracker" = "https://github.com/the-aSak/ComfyUI-from-your-Phone/issues"
+
+[tool.comfy]
+PublisherId = "the-asak"
+DisplayName = "ComfyUI from your Phone"
+Icon = "https://raw.githubusercontent.com/the-aSak/ComfyUI-from-your-Phone/main/app/icon-192.png"

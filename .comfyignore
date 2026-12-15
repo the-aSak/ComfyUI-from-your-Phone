@@ -1,0 +1,4 @@
+# Not needed to run it: the README's screenshots, the tests, GitHub's publishing workflow.
+docs/
+tests/
+.github/
