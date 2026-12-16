@@ -1,16 +1,23 @@
 # ComfyUI from your Phone
 
+[![Comfy Registry](https://img.shields.io/badge/Comfy%20Registry-phone--remote-blue)](https://registry.comfy.org/nodes/phone-remote)
+[![Release](https://img.shields.io/github/v/release/the-aSak/ComfyUI-from-your-Phone)](https://github.com/the-aSak/ComfyUI-from-your-Phone/releases/latest)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-green)](LICENSE)
+
 **Your ComfyUI workflows, on your phone, wherever you are.**
 
 Share a workflow from ComfyUI to your phone with one click, then change prompts and settings, queue images and
-watch them render, wherever you are. The results land in a gallery on the phone. It all runs over your own private [Tailscale](https://tailscale.com) network: no cloud service, no account,
-no subscription. Your images go from your PC to your phone and nowhere else.
+watch them render, wherever you are. The results land in a gallery on the phone. It all runs over your own private
+[Tailscale](https://tailscale.com) network: no cloud service, no account, no subscription. Your images go from your
+PC to your phone and nowhere else.
 
 <p align="center">
-  <img src="docs/images/workflows.webp" width="23%" alt="The workflow list on the phone">
-  <img src="docs/images/workflow.webp" width="23%" alt="A workflow with its settings and the Generate button">
-  <img src="docs/images/tasks.webp" width="23%" alt="Tasks: progress, time left and a live preview">
-  <img src="docs/images/gallery.webp" width="23%" alt="The gallery on the phone">
+  <img src="docs/images/workflows.webp" width="15.5%" alt="The workflow list on the phone">
+  <img src="docs/images/workflow.webp" width="15.5%" alt="A workflow with its settings and the Generate button">
+  <img src="docs/images/tasks.webp" width="15.5%" alt="Tasks: progress, time left and a live preview">
+  <img src="docs/images/gallery.webp" width="15.5%" alt="The gallery on the phone">
+  <img src="docs/images/gallery-update.webp" width="15.5%" alt="The gallery in the orange accent, with a picture made for version 1.1">
+  <img src="docs/images/settings-light.webp" width="15.5%" alt="Settings in the light theme with a pink accent">
 </p>
 
 ## Highlights
@@ -25,6 +32,8 @@ no subscription. Your images go from your PC to your phone and nowhere else.
   changes nothing.
 - **A gallery on the phone.** Your results are copied to the phone as they finish, with the settings each one was
   made with. Swipe through them, save them, share them.
+- **Your layout, your way.** Your canvas groups arrive as sections. Move them around, pull the settings you use
+  most to the top, and a saved copy of a workflow picks up the order you gave the original.
 - **Prompts & snippets.** Keep your favourite prompts and building blocks in a library and drop them into any
   text field.
 - **The same app on the PC.** **File → Phone app** opens it in a browser tab, with everything it can do. Queue
@@ -33,7 +42,7 @@ no subscription. Your images go from your PC to your phone and nowhere else.
 It is a ComfyUI custom node with the phone app built in. Nothing else to install on the PC.
 
 <details>
-<summary><b>Everything it does</b></summary>
+<summary><b>Everything it does</b> · click to open the full feature list and more screenshots</summary>
 
 **On the PC**
 - **File → Share to phone** sends the open workflow to the phone, saved or not. A dialog lists every setting of
@@ -47,6 +56,8 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
   The PC tab has a gallery of its own, and its own theme and accent.
 - Sharing the same workflow again updates it on the phone and keeps what you set there. Under a new name it
   becomes a second workflow on the phone (the dialog asks whether to remove the old one).
+- A new share can take its order on the phone from one already there: the dialog suggests the most similar, a
+  copy you saved before changing a workflow, say. Its settings land where you had put them; new ones follow.
 
 **Workflows**
 - Text, numbers, switches, lists with search (models and LoRAs come live from the PC), seeds (random or fixed),
@@ -54,6 +65,8 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
   the VideoHelperSuite's loaders). Take them from the phone, or pick one that's already on the PC: one list of
   ComfyUI's `input` and `output` folders, newest first, so the clip you just made is right at the top.
 - Dynamic prompts like `{red|blue|green}` and `//` comments, rolled for each image as ComfyUI does.
+- Sections: your canvas groups become headings on the phone. Move whole sections, or single settings between them
+  and to the top; add, rename and remove sections.
 - Reorder, rename, reset to the PC's values. Pick how many images, tap **Generate**.
 
 **Tasks**
@@ -89,7 +102,7 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
   <img src="docs/images/details.webp" width="18.5%" alt="The settings an image was made with, and Use again">
   <img src="docs/images/prompts.webp" width="18.5%" alt="The prompt library">
   <img src="docs/images/snippets.webp" width="18.5%" alt="Saving a snippet">
-  <img src="docs/images/settings.webp" width="18.5%" alt="Settings: theme, copying to the gallery, notifications">
+  <img src="docs/images/settings-dark.webp" width="18.5%" alt="Settings in the dark theme: theme, accent colour, copying to the gallery, notifications">
 </p>
 
 </details>
@@ -121,6 +134,7 @@ It is a ComfyUI custom node with the phone app built in. Nothing else to install
    ```
    python_embeded\python.exe -m pip install -r ComfyUI\custom_nodes\ComfyUI-from-your-Phone\requirements.txt
    ```
+   (Installed from ComfyUI-Manager, the node's folder may be called `phone-remote` instead.)
    Then restart ComfyUI.
 2. **Tailscale.** [Install it](https://tailscale.com/download) on the PC and on the phone, signed in to the same
    account. Leave it on: only traffic to your own devices goes through it.
@@ -174,8 +188,9 @@ looks in. The newest 200 finished tasks stay listed; older ones drop off, while 
 and on the PC.
 
 **The gallery keeps copies.** While the app is open, each new result is copied to the phone, including those
-that finished while it was closed. Images become full-size WebP; videos and audio are copied as they are. The originals stay in ComfyUI's output folder. Deleting from the gallery removes only the
-phone's copy, never the file on the PC. Copying can be turned off in Settings (⚙); then you add images from
+that finished while it was closed. Images become full-size WebP; videos and audio are copied as they are. The
+originals stay in ComfyUI's output folder. Deleting from the gallery removes only the phone's copy, never the file
+on the PC. Copying can be turned off in Settings (⚙); then you add images from
 Tasks yourself.
 
 **Saving and sharing.** The switch at the top of the gallery chooses what **Save** stores:
@@ -209,8 +224,8 @@ other devices. When two devices change the same prompt, the newer change wins, b
 
 ### Where your data is
 
-On the PC, in `ComfyUI/custom_nodes/ComfyUI-from-your-Phone/data/`. Back it up along with ComfyUI; deleting the
-node's folder deletes it.
+On the PC, in the `data/` folder of the node's folder (`ComfyUI/custom_nodes/ComfyUI-from-your-Phone`, or
+`phone-remote` from ComfyUI-Manager). Back it up along with ComfyUI; deleting the node's folder deletes it.
 
 | | |
 |---|---|
@@ -222,9 +237,9 @@ node's folder deletes it.
 | `push.json` | the key and phones for notifications |
 | `thumbs/` | preview images, emptied whenever ComfyUI starts |
 
-Elsewhere on the PC: your images are in ComfyUI's `output` folder as always. Photos, videos and audio you pick on the phone are
-uploaded to `input/phone` (with a copy for each painted mask) and stay there until you delete them. ComfyUI takes
-uploads of up to 100 MB; start it with `--max-upload-size` to allow more, and the app follows.
+Elsewhere on the PC: your images are in ComfyUI's `output` folder as always. Photos, videos and audio you pick on
+the phone are uploaded to `input/phone` (with a copy for each painted mask) and stay there until you delete them.
+ComfyUI takes uploads of up to 100 MB; start it with `--max-upload-size` to allow more, and the app follows.
 
 On the phone, in the app's own storage: the gallery copies, the prompt library, and the workflows opened there.
 The app asks Chrome to keep this storage, but Android may still clear it when space runs out, so save the images
@@ -244,19 +259,18 @@ you want to keep. Uninstalling the app, or clearing Chrome's data for the PC's a
 - **A task fails.** The app shows ComfyUI's error. Usually it's what would fail on the PC too: a missing model,
   LoRA, custom node or input image.
 - **The gallery stays empty.** The workflow needs a save node (see *Before you start*), and copying must be on
-  in Settings (⚙). Images made in ComfyUI's own interface don't come to the phone; only tasks from the app do (on the
-  phone, or in File → Phone app on the PC).
+  in Settings (⚙). Images made in ComfyUI's own interface don't come to the phone; only tasks from the app do (on
+  the phone, or in File → Phone app on the PC).
 
 ## Updating
 
 Update it in ComfyUI-Manager, or `git pull` in the node's folder (or unpack the new ZIP over it), then restart
-ComfyUI. The app on the phone
-updates the next time you open it. Your data in `data/` stays.
+ComfyUI. The app on the phone updates the next time you open it. Your data in `data/` stays.
 
 ## Uninstalling
 
-1. Uninstall it in ComfyUI-Manager, or delete the node's folder in `custom_nodes`, then restart ComfyUI. This also deletes its `data/` folder.
-   (Your images in `output`, and the uploads in `input/phone`, stay.)
+1. Uninstall it in ComfyUI-Manager, or delete the node's folder in `custom_nodes`, then restart ComfyUI. This also
+   deletes its `data/` folder. (Your images in `output`, and the uploads in `input/phone`, stay.)
 2. `tailscale serve reset` on the PC stops sharing ComfyUI in your tailnet.
 3. Uninstall the app on the phone. This deletes its gallery and prompt library.
 
@@ -283,14 +297,13 @@ updates the next time you open it. Your data in `data/` stays.
   but they then get full access to ComfyUI too, which I don't recommend.
 - **Tested on Android only.** iPhones and other browsers may work, but nobody has tried yet.
 - **GIFs show as stills** in the gallery. Saved as the original, they stay animated.
-- **Only tasks from the phone** reach the gallery, not what you generate in ComfyUI on the PC.
 - **Copies from Use again of a deleted workflow** carry no drawing of the canvas. Their PNGs still hold the
   workflow, but ComfyUI lays its nodes out in a plain grid.
 - **Only the newest 200 finished tasks** stay in the list. The gallery keeps everything until you delete it.
 
 ## Tested with
 
-Pixel 8a, Chrome (installed as an app), Google's own keyboard (Gboard); ComfyUI 0.44 portable on Windows 11.
+Pixel 8a, Chrome (installed as an app), Google's own keyboard (Gboard); ComfyUI 0.44 and newer, portable, on Windows 11.
 If something doesn't work for you, please open an issue.
 
 ## Contributing

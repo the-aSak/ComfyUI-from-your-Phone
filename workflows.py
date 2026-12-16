@@ -138,7 +138,9 @@ def share_recipe(record):
     the phone keeps it with each image, and "Use again" sends it back once the workflow itself was deleted; then
     validate_share checks it like any share. Without the PC's drawing of the workflow: the original PNG has that."""
     choice = record.get("text_choice")
-    return {"prompt": record["prompt"], "fields": record["fields"], "bypass": record.get("bypass") or {},
+    names = {s["id"]: s["name"] for s in record.get("sections") or []}  # sections come back as canvas groups
+    fields = [dict(f, group=names[f["section"]]) if f.get("section") in names else f for f in record["fields"]]
+    return {"prompt": record["prompt"], "fields": fields, "bypass": record.get("bypass") or {},
             "dynamic": {key: record["prompt"][key.split("/", 1)[0]]["inputs"][key.split("/", 1)[1]]
                         for key in record.get("dynamic", [])},
             "texts": {"order": choice["order"], "hidden": choice["hidden"]} if choice else None}
@@ -254,6 +256,17 @@ def validate_share(body):
                    for ids in lists):
             raise ValueError("texts must list nodes of the workflow")
         text_choice = {"order": list(dict.fromkeys(lists[0])), "hidden": sorted(set(lists[1]) - set(lists[0]))}
+    # The canvas group of each field (its title; "" outside any group): the phone's first sections (arrange).
+    keys = {field_key(f) for f in clean}
+    groups = {}
+    for f in fields:
+        group = f.get("group") if isinstance(f, dict) else None
+        if isinstance(group, str) and len(group) <= 120 and f"{f.get('node')}/{f.get('input')}" in keys:
+            groups.setdefault(f"{f['node']}/{f['input']}", group.strip())
+    # "Order like": the phone's order and sections of an earlier share (a saved copy of it, say) for a new one.
+    order_like = body.get("order_like") or None
+    if order_like is not None and not (isinstance(order_like, str) and is_valid_id(order_like)):
+        raise ValueError("order_like must be a workflow id")
     pc_off = [n for n in pc_bypassed if n in clean_bypass]  # switches that are off on the PC
     dropped = [n for n in pc_bypassed if n not in clean_bypass]
     apply_bypass(prompt, {"bypass": pc_bypassed}, dropped)
@@ -261,7 +274,7 @@ def validate_share(body):
         text_choice = {k: [n for n in ids if n in prompt] for k, ids in text_choice.items()}
     return {"name": name.strip(), "source": source, "source_path": source_path, "prompt": prompt, "workflow": workflow,
             "fields": clean, "bypass": clean_bypass, "dynamic": sorted(k for k in dynamic if k.split("/", 1)[0] in prompt),
-            "text_choice": text_choice, "pc_off": pc_off}
+            "text_choice": text_choice, "pc_off": pc_off, "groups": groups, "order_like": order_like}
 
 
 def pc_values(record):
@@ -294,10 +307,55 @@ def pc_file_state(item, user_dir):
 
 
 def merge_order(old_fields, new_fields):
-    """Keeps the phone's field order for fields that are shared again; new fields go to the end."""
+    """Keeps the phone's field order (and section) for fields that are shared again; new fields go to the end."""
     new_by_key = {field_key(f): f for f in new_fields}
-    merged = [new_by_key.pop(field_key(f)) for f in old_fields if field_key(f) in new_by_key]
+    merged = [dict(new_by_key.pop(field_key(f)), **({"section": f["section"]} if f.get("section") else {}))
+              for f in old_fields if field_key(f) in new_by_key]
     return merged + [f for f in new_fields if field_key(f) in new_by_key]
+
+
+# ---------- sections: the phone's headings over its fields ----------
+# A workflow's "sections" ([{id, name}], in order) and each field's "section" (an id; none = on top, without a
+# heading). They start as the canvas groups; the phone moves fields between them and reorders them.
+MAX_SECTIONS = 100
+OTHER = "Other"  # the section of fields outside any canvas group, when there are groups
+
+
+def new_section(sections, name):
+    """Adds a section at the end and returns its id (unique within the workflow)."""
+    base = slugify(name)[:30].strip("-") or "section"
+    taken = {s["id"] for s in sections}
+    section_id, n = base, 2
+    while section_id in taken:
+        section_id, n = f"{base}-{n}", n + 1
+    sections.append({"id": section_id, "name": name[:120]})
+    return section_id
+
+
+def arrange(fields, sections, groups, place=None, keep_empty=False):
+    """Gives the fields to place (keys; None: all) that have no section the one of their canvas group: the section
+    of that name, or a new one at the end. Without any sections or groups the workflow stays without headings.
+    A field in a section that's gone (a model's, say) counts as without one. Returns the sections, without the
+    empty ones unless keep_empty (the phone's own, on sharing again)."""
+    ids = {s["id"] for s in sections}
+    for f in fields:
+        if f.get("section") not in ids:
+            f.pop("section", None)
+    with_heads = bool(sections) or any(groups.values())
+    for f in fields:
+        if "section" in f or not with_heads or (place is not None and field_key(f) not in place):
+            continue
+        name = groups.get(field_key(f)) or OTHER
+        f["section"] = next((s["id"] for s in sections if s["name"] == name), None) or new_section(sections, name)
+    used = {f.get("section") for f in fields}
+    return sections if keep_empty else [s for s in sections if s["id"] in used]
+
+
+def signature(record, field):
+    """A field as "node/input/class": a saved copy of a workflow keeps ComfyUI's node ids, so the same field has the
+    same signature there (the class guards against another workflow's node with the same id)."""
+    node = (record.get("prompt") or {}).get(field.get("node"))
+    return f"{field_key(field)}/{node.get('class_type') if isinstance(node, dict) else ''}"
 
 
 class WorkflowStore:
@@ -370,10 +428,20 @@ class WorkflowStore:
         except KeyError:
             old = None
         record = dict(cleaned, id=workflow_id, shared_at=time.time(), values=pc_values(cleaned))
+        groups = record.pop("groups", None) or {}
+        order_like = record.pop("order_like", None)
         # Only the same workflow updates its share. Another one under the same name replaces it and starts
         # fresh: the old one's phone values could land in fields of a different workflow otherwise.
         if old and same_workflow(old, cleaned, user_dir):
             record["fields"] = merge_order(old["fields"], cleaned["fields"])
+            # The phone's sections stay; new fields go under their canvas group. A share from before sections
+            # gets them all from the canvas, in the order the phone had.
+            if "sections" in old:
+                old_keys = {field_key(f) for f in old["fields"]}
+                record["sections"] = arrange(record["fields"], [dict(s) for s in old["sections"]], groups,
+                                             place={field_key(f) for f in record["fields"]} - old_keys, keep_empty=True)
+            else:
+                record["sections"] = arrange(record["fields"], [], groups)
             # Values typed on the phone survive a re-share for every field that is still shared.
             keys = {field_key(f) for f in record["fields"]}
             record["values"] = {k: v for k, v in old.get("values", {}).items() if k in keys}
@@ -391,8 +459,44 @@ class WorkflowStore:
                 record["values"][BYPASS_KEY] = off
             if old.get("phone_name"):
                 record["phone_name"] = old["phone_name"]
+        else:
+            sections, place = [], None
+            try:
+                model = self.get(order_like) if order_like else None
+            except KeyError:
+                model = None  # deleted on the phone meanwhile: as on the canvas
+            if model:
+                # As the model is on the phone: its fields first, in its order and sections (on top included); the
+                # others after, under their canvas groups.
+                rank = {signature(model, f): (i, f.get("section")) for i, f in enumerate(model["fields"])}
+                place = set()
+                for f in record["fields"]:
+                    if signature(record, f) not in rank:
+                        place.add(field_key(f))
+                    elif rank[signature(record, f)][1]:
+                        f["section"] = rank[signature(record, f)][1]
+                record["fields"] = sorted(record["fields"], key=lambda f: rank.get(signature(record, f), (len(rank), None))[0])
+                sections = [dict(s) for s in model.get("sections", [])]
+            record["sections"] = arrange(record["fields"], sections, groups, place=place)
         self._write(workflow_id, record)
         return record
+
+    def similar(self, signatures):
+        """The shared workflow most like a new share (its fields' signatures: see signature), to order it alike:
+        most of its fields are in the new one, at least two. None if there is none."""
+        wanted, best = set(signatures), None
+        for path in self.dir.glob("*.json") if self.dir.is_dir() else []:
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            own = {signature(record, f) for f in record.get("fields", []) if f.get("kind") != "note"}
+            hits = len(own & wanted)
+            if hits >= 2 and hits >= 0.6 * len(own):
+                score = (hits / len(own), hits, record.get("shared_at", 0))
+                if best is None or score > best[0]:
+                    best = (score, {"id": record["id"], "name": display_name(record)})
+        return best and best[1]
 
     def set_values(self, workflow_id, values):
         """Stores the phone's values (already validated). Never touches the workflow on the PC."""
@@ -420,11 +524,30 @@ class WorkflowStore:
             record.pop("phone_name", None)
         self._write(workflow_id, record)
 
-    def set_order(self, workflow_id, keys):
+    def set_order(self, workflow_id, keys, sections=None, placement=None):
+        """The phone's order of the fields. With sections ([{id, name}], in order) and placement ({key: section id,
+        or "" for on top}): its sections too. An app from before sections sends only keys; they stay as they were."""
         record = self.get(workflow_id)
         by_key = {field_key(f): f for f in record["fields"]}
         if not isinstance(keys, list) or sorted(keys) != sorted(by_key):
             raise ValueError("order must list every shared field exactly once")
+        if sections is not None:
+            if not (isinstance(sections, list) and len(sections) <= MAX_SECTIONS and all(
+                    isinstance(s, dict) and isinstance(s.get("id"), str) and 0 < len(s["id"]) <= 40
+                    and isinstance(s.get("name"), str) and 0 < len(s["name"].strip()) <= 120 for s in sections)):
+                raise ValueError("sections must be a list of {id, name}")
+            ids = [s["id"] for s in sections]
+            if len(set(ids)) != len(ids):
+                raise ValueError("section ids must be unique")
+            if not (isinstance(placement, dict) and set(placement) <= set(by_key)
+                    and all(v == "" or v in ids for v in placement.values())):
+                raise ValueError("placement must give each field a section of the list, or none")
+            for key, f in by_key.items():
+                if placement.get(key):
+                    f["section"] = placement[key]
+                else:
+                    f.pop("section", None)
+            record["sections"] = [{"id": s["id"], "name": s["name"].strip()} for s in sections]
         record["fields"] = [by_key[k] for k in keys]
         self._write(workflow_id, record)
 
@@ -442,6 +565,10 @@ class WorkflowStore:
         copy = dict(record, id=new_id, name=name.strip(), source="", source_path=None, shared_at=time.time(),
                     values=values, copy_of=workflow_id)
         copy.pop("phone_name", None)
+        copy.pop("order_like", None)
+        if "groups" in copy:  # made again from a recipe: its sections from the groups kept in it (none: on top)
+            groups = copy.pop("groups")
+            copy["sections"] = arrange(copy["fields"], [], groups, place={k for k, name in groups.items() if name})
         self._write(new_id, copy)
         try:
             order = json.loads(self.order_path.read_text(encoding="utf-8"))

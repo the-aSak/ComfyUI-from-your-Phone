@@ -311,6 +311,8 @@ function injectStyles() {
     .phone-share h2 { margin: 0; font-size: 17px; }
     .phone-share .hint { margin: 0; color: var(--descrip-text, #999); }
     .phone-share label.name { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+    .phone-share label.name select { flex: 1 1 220px; min-width: 0; padding: 6px 8px; border-radius: 6px; font: inherit;
+      background: var(--comfy-input-bg, #111); color: inherit; border: 1px solid var(--border-color, #444); }
     .phone-share input[type=text] { flex: 1 1 220px; min-width: 0; padding: 6px 8px; border-radius: 6px; font: inherit;
       background: var(--comfy-input-bg, #111); color: inherit; border: 1px solid var(--border-color, #444); }
     .phone-share .list { overflow: auto; overflow-x: hidden; padding: 8px 18px; flex: 1; }
@@ -433,6 +435,21 @@ async function openShareDialog() {
   if (!checked) checked = new Set(nodes.filter((n) => !n.pcOff).flatMap((n) => n.fields.filter((f) => f.suggested).map(keyOf)));
 
   const nameInput = el("input", { type: "text", value: previous?.name ?? source ?? "Workflow", maxLength: 120 });
+  // The canvas group of each node: the phone's first sections (workflows.py arrange).
+  const groupOf = new Map(nodes.map((n) => [n.id, n.group ? n.group.title || "Group" : ""]));
+  // A new share: ordered on the phone like one already there (a saved copy of it, say: the server finds the one most
+  // alike), or as on the canvas. Sharing the same workflow again keeps the phone's order anyway.
+  let orderSelect = null;
+  if (!previous && shares.length) {
+    orderSelect = el("select", {}, el("option", { value: "", textContent: "As on the canvas" }),
+      ...shares.map((s) => el("option", { value: s.id, textContent: `Like "${s.phone_name || s.name}"` })));
+    const signatures = nodes.flatMap((n) => [...n.fields.map((f) => `${f.node}/${f.input}/${n.classType}`), `${n.id}/${SWITCH_ONLY}/${n.classType}`]);
+    fetch(`${API}/similar`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ signatures }) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((like) => { if (like && !orderSelect.dataset.touched) orderSelect.value = like.id; })
+      .catch(() => {}); // no suggestion: as on the canvas
+    orderSelect.addEventListener("change", () => (orderSelect.dataset.touched = "1"));
+  }
   // Renamed on the phone: that name stays; changing the name here makes it a new workflow on the phone.
   const phoneName = previous?.phone_name
     ? el("p", { className: "hint", textContent: `Renamed on the phone to "${previous.phone_name}"; that name stays.` }) : null;
@@ -545,12 +562,13 @@ async function openShareDialog() {
   shareBtn.onclick = async () => {
     const name = nameInput.value.trim();
     const fields = allBoxes.filter((b) => b.checked)
-      .map(({ _field: f }) => ({ node: f.node, input: f.input, kind: f.kind, label: f.label, ...(f.kind === "note" && { text: f.text }) }));
+      .map(({ _field: f }) => ({ node: f.node, input: f.input, kind: f.kind, label: f.label, group: groupOf.get(f.node) ?? "",
+        ...(f.kind === "note" && { text: f.text }) }));
     const switched = groups.filter((g) => g.bypassBox.checked); // ticked by itself where a setting forces it (nodeGroup)
     const bypass = Object.fromEntries(switched.map((g) => [g.node.id, passthrough(g.node.id)]));
     // Bypass without a shared setting: the phone gets a card with just the switch.
     for (const g of switched) {
-      if (!g.boxes.some((b) => b.checked)) fields.push({ node: g.node.id, input: SWITCH_ONLY, kind: "bypass", label: g.node.title });
+      if (!g.boxes.some((b) => b.checked)) fields.push({ node: g.node.id, input: SWITCH_ONLY, kind: "bypass", label: g.node.title, group: groupOf.get(g.node.id) ?? "" });
     }
     error.hidden = true;
     if (!name) {
@@ -579,7 +597,7 @@ async function openShareDialog() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, source, path, prompt: prompt.output, workflow: base.workflow, fields, bypass,
           pc_bypassed: Object.fromEntries(coming.map((id) => [id, passthrough(id)])),
-          dynamic: dynamicTemplates(prompt.output, defs),
+          dynamic: dynamicTemplates(prompt.output, defs), order_like: orderSelect?.value || null,
           texts: { order: texts, hidden: textNodes.map((t) => t.id).filter((id) => id in prompt.output && !texts.includes(id)) } }),
       });
       const body = await res.json();
@@ -614,6 +632,7 @@ async function openShareDialog() {
       el("h2", { id: titleId, textContent: previous ? "Update on phone" : "Share to phone" }),
       el("p", { className: "hint", textContent: "Tick the settings you want to change on your phone. \"Bypass on phone\" adds an on/off switch for the whole node. The order can be changed in the app." }),
       el("label", { className: "name" }, el("span", { textContent: "Name on phone" }), nameInput),
+      ...(orderSelect ? [el("label", { className: "name" }, el("span", { textContent: "Order on phone" }), orderSelect)] : []),
       ...(phoneName ? [phoneName] : []), ...(foundBy ? [foundBy] : [])),
     list, footer);
   dialog.setAttribute("role", "dialog");

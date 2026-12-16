@@ -1,5 +1,5 @@
 // Workflow editor: one control per shared field, autosave, reorder and Generate.
-import { $, api, audioThumb, describeFile, fileLabel, fileRef, h, keyboardOpen, originalUrl, splitPath, thumbUrl, toast } from "./api.js";
+import { $, api, audioThumb, describeFile, fileLabel, fileRef, h, keyboardOpen, openMenu, originalUrl, splitPath, thumbUrl, toast } from "./api.js";
 import { paintMask } from "./mask.js";
 import { pick } from "./picker.js";
 import { fieldMenu, snippetChips } from "./prompts.js";
@@ -614,17 +614,97 @@ function imageControl(field, spec, value, prompt, onChange) {
 
 // ---------- reorder ----------
 
-async function saveOrder() {
-  const keys = [...$("#field-list").children].map((li) => li.dataset.key);
-  const byKey = new Map(state.wf.fields.map((f) => [keyOf(f), f]));
+/** Sends the order as shown, and the sections with it (workflows.py set_order). redraw: after a field went into
+ * another section, so empty sections and the hints in them are right again. */
+async function saveOrder(redraw = false) {
+  const list = $("#field-list");
+  const items = [...list.querySelectorAll("li.field")];
+  const keys = items.map((li) => li.dataset.key);
   const { wf } = state;
+  const byKey = new Map(wf.fields.map((f) => [keyOf(f), f]));
+  const body = { keys };
+  if (wf.sections) { // a share from before sections has none: its order alone, as before
+    const names = new Map(wf.sections.map((s) => [s.id, s.name]));
+    wf.sections = [...list.children].map((li) => li.dataset.section).filter(Boolean).map((id) => ({ id, name: names.get(id) }));
+    body.sections = wf.sections;
+    body.placement = Object.fromEntries(items.map((li) => [li.dataset.key, li.closest(".field-section")?.dataset.section ?? ""]));
+    for (const [key, section] of Object.entries(body.placement)) {
+      if (section) byKey.get(key).section = section;
+      else delete byKey.get(key).section;
+    }
+  }
   wf.fields = keys.map((k) => byKey.get(k));
+  if (redraw) renderFields();
   try {
-    await api(`api/workflows/${encodeURIComponent(wf.id)}/order`, { method: "PUT", body: { keys } });
-    keepCopy(wf.id, { fields: wf.fields });
+    await api(`api/workflows/${encodeURIComponent(wf.id)}/order`, { method: "PUT", body });
+    keepCopy(wf.id, { fields: wf.fields, ...(wf.sections && { sections: wf.sections }) });
   } catch (err) {
     toast(`Order not saved: ${err.message}`, "bad");
   }
+}
+
+// ---------- sections: headings over the fields, at first the canvas groups (workflows.py arrange) ----------
+
+/** An id for a new section, like the PC makes them (workflows.py new_section). */
+function sectionId(name) {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30).replace(/-+$/, "") || "section";
+  const taken = new Set((state.wf.sections ?? []).map((s) => s.id));
+  let id = base;
+  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+  return id;
+}
+
+/** Changes the sections (made, renamed, removed), draws them and saves. */
+function changeSections(change) {
+  change(state.wf);
+  renderFields();
+  saveOrder();
+}
+
+let closeSectionMenu = null;
+function sectionMenu(btn, section) {
+  if (closeSectionMenu) return closeSectionMenu();
+  closeSectionMenu = openMenu(btn, [
+    { label: "Rename", run: () => {
+      const name = prompt("Name of the section", section.name)?.trim();
+      // By its id: saving makes the list of sections anew, so the one this menu was drawn with may be an old copy.
+      if (name && name !== section.name) {
+        changeSections((wf) => (wf.sections.find((s) => s.id === section.id).name = [...name].slice(0, 120).join("")));
+      }
+    } },
+    { label: "Remove", hint: "its settings go on top", run: () => changeSections((wf) => {
+      wf.sections = wf.sections.filter((s) => s.id !== section.id);
+      for (const f of wf.fields) if (f.section === section.id) delete f.section;
+    }) },
+  ], () => (closeSectionMenu = null));
+}
+
+function newSection() {
+  const name = prompt("Name of the new section")?.trim();
+  if (!name) return;
+  changeSections((wf) => (wf.sections = [...(wf.sections ?? []), { id: sectionId(name), name: [...name].slice(0, 120).join("") }]));
+}
+
+/** A section: its heading (none for the settings on top, except while reordering) and its fields in a list of
+ * their own. Fields move within it and, past its ends or by dragging, into the next one. */
+function fieldSection(section, fields, loraOptions) {
+  const sub = h("ul", { className: "list fields field-sublist" }, ...fields.map((f) => fieldItem(f, loraOptions)));
+  if (!fields.length) sub.append(h("li", { className: "item-meta field-hint", textContent: "Drag settings here." }));
+  enableReorder(sub, () => saveOrder(), {
+    lists: () => [...$("#field-list").querySelectorAll(".field-sublist")],
+    onCross: () => saveOrder(true),
+  });
+  const li = h("li", { className: `field-section${fields.length ? "" : " empty"}${section ? "" : " top"}` },
+    section
+      ? h("div", { className: "section-head field-section-head" },
+        h("span", { className: "drag", "aria-hidden": "true", textContent: "⠿" }),
+        h("button", { className: "field-section-name", "aria-haspopup": "menu", textContent: section.name,
+          onclick: (e) => sectionMenu(e.currentTarget, section) }),
+        orderButtons(section.name))
+      : h("div", { className: "section-head field-section-head" }, h("h3", { textContent: "On top" })),
+    sub);
+  li.dataset.section = section?.id ?? "";
+  return li;
 }
 
 // ---------- bypass ----------
@@ -635,7 +715,7 @@ function setBypassed(node, off) {
   else nodes.delete(node);
   set(BYPASS, [...nodes]);
   // A node with several settings shows its switch on each of them.
-  for (const li of $("#field-list").children) {
+  for (const li of $("#field-list").querySelectorAll("li.field")) {
     if (li.dataset.node !== node) continue;
     li.classList.toggle("bypassed", off);
     li.querySelector(".node-switch")?.setAttribute("aria-checked", String(!off));
@@ -644,36 +724,46 @@ function setBypassed(node, off) {
 
 // ---------- page ----------
 
-function renderFields(loraOptions) {
-  const { wf, values } = state;
+/** The fields: on top those without a section, then each section under its heading. Without sections one plain
+ * list, as before there were any. */
+function renderFields(loraOptions = state.loraOptions) {
+  state.loraOptions = loraOptions;
+  const { wf } = state;
   const list = $("#field-list");
-  list.replaceChildren(...wf.fields.map((f) => {
-    const id = `f-${keyOf(f).replace(/[^a-z0-9]/gi, "_")}`;
-    const ctl = control(f, values[keyOf(f)], wf.prompt, loraOptions);
-    const input = ctl?.classList.contains("num-stepper") ? ctl.querySelector("input") : ctl; // the label names the field
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(input?.tagName)) input.id = id;
-    const off = values[BYPASS].includes(f.node);
-    let nodeSwitch = null;
-    if (wf.bypass?.[f.node]) {
-      nodeSwitch = toggle(!off, `${f.label}: node on`, (on) => setBypassed(f.node, !on));
-      nodeSwitch.classList.add("node-switch");
-    }
-    // An on/off setting: its switch beside the label, as in Settings. Next to the node's own switch it stays below.
-    const inHead = f.kind === "bool" && !nodeSwitch;
-    if (inHead) ctl.classList.add("head-switch");
-    const li = h("li", { className: `field${off ? " bypassed" : ""}` },
-      h("div", { className: "field-head" },
-        h("span", { className: "drag", "aria-hidden": "true", textContent: "⠿" }),
-        h("label", { className: "field-label", for: id, textContent: f.label }),
-        nodeSwitch,
-        inHead ? ctl : null,
-        f.kind === "text" || f.kind === "string" ? fieldMenu(ctl, f.label) : null, // prompts and snippets
-        orderButtons(f.label)),
-      ctl && !inHead && h("div", { className: "field-body" }, ctl, f.kind === "text" || f.kind === "string" ? snippetChips(ctl) : null));
-    li.dataset.key = keyOf(f);
-    li.dataset.node = f.node;
-    return li;
-  }));
+  if (!wf.sections?.length) return void list.replaceChildren(...wf.fields.map((f) => fieldItem(f, loraOptions)));
+  const ids = new Set(wf.sections.map((s) => s.id));
+  const inSection = (id) => wf.fields.filter((f) => (ids.has(f.section) ? f.section : "") === id);
+  list.replaceChildren(fieldSection(null, inSection(""), loraOptions),
+    ...wf.sections.map((s) => fieldSection(s, inSection(s.id), loraOptions)));
+}
+
+function fieldItem(f, loraOptions) {
+  const { wf, values } = state;
+  const id = `f-${keyOf(f).replace(/[^a-z0-9]/gi, "_")}`;
+  const ctl = control(f, values[keyOf(f)], wf.prompt, loraOptions);
+  const input = ctl?.classList.contains("num-stepper") ? ctl.querySelector("input") : ctl; // the label names the field
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(input?.tagName)) input.id = id;
+  const off = values[BYPASS].includes(f.node);
+  let nodeSwitch = null;
+  if (wf.bypass?.[f.node]) {
+    nodeSwitch = toggle(!off, `${f.label}: node on`, (on) => setBypassed(f.node, !on));
+    nodeSwitch.classList.add("node-switch");
+  }
+  // An on/off setting: its switch beside the label, as in Settings. Next to the node's own switch it stays below.
+  const inHead = f.kind === "bool" && !nodeSwitch;
+  if (inHead) ctl.classList.add("head-switch");
+  const li = h("li", { className: `field${off ? " bypassed" : ""}` },
+    h("div", { className: "field-head" },
+      h("span", { className: "drag", "aria-hidden": "true", textContent: "⠿" }),
+      h("label", { className: "field-label", for: id, textContent: f.label }),
+      nodeSwitch,
+      inHead ? ctl : null,
+      f.kind === "text" || f.kind === "string" ? fieldMenu(ctl, f.label) : null, // prompts and snippets
+      orderButtons(f.label)),
+    ctl && !inHead && h("div", { className: "field-body" }, ctl, f.kind === "text" || f.kind === "string" ? snippetChips(ctl) : null));
+  li.dataset.key = keyOf(f);
+  li.dataset.node = f.node;
+  return li;
 }
 
 // Counts openings: an answer arriving after another workflow was opened (or the editor left) is dropped.
@@ -696,6 +786,8 @@ export async function showWorkflow(id) {
   list.replaceChildren();
   $("#field-list").classList.remove("reordering");
   $("#reorder-btn").textContent = "Reorder";
+  $("#section-new").hidden = true;
+  $("#reset-btn").hidden = $("#delete-btn").hidden = false;
   setStatus("");
   try {
     const wf = await api(`api/workflows/${encodeURIComponent(id)}`);
@@ -766,7 +858,11 @@ export function initEditor() {
   $("#reorder-btn").addEventListener("click", () => {
     const on = $("#field-list").classList.toggle("reordering");
     $("#reorder-btn").textContent = on ? "Done" : "Reorder";
+    // While sorting, "+ Section" instead of Reset and Delete (one row on a phone).
+    $("#section-new").hidden = !on;
+    $("#reset-btn").hidden = $("#delete-btn").hidden = on;
   });
+  $("#section-new").addEventListener("click", newSection);
   $("#reset-btn").addEventListener("click", async () => {
     if (!state || !confirm("Reset the name and all values to the ones shared from the PC?")) return;
     clearTimeout(state.saveTimer);

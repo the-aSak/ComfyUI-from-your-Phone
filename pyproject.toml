@@ -1,7 +1,7 @@
 [project]
 name = "phone-remote"  # the Comfy Registry id: can't be changed once published
 description = "Use ComfyUI from your phone: share any workflow, change its settings, queue images and get the results in a gallery on the phone, over your own Tailscale network."
-version = "1.0.0"
+version = "1.1.0"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 classifiers = ["Operating System :: OS Independent"]

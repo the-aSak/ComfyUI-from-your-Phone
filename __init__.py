@@ -66,8 +66,11 @@ routes = PromptServer.instance.routes
 
 
 APP_ENTRY = ("/phone", "/phone/")
-# Other sites may not show the app inside a frame of theirs (they could trick a tap on Delete).
-NO_FRAMING = {"Cache-Control": "no-cache", "Content-Security-Policy": "frame-ancestors 'none'", "X-Frame-Options": "DENY"}
+# Other sites may not show the app inside a frame of theirs (they could trick a tap on Delete). Where pictures and
+# videos may come from is said too: other custom nodes add their own img-src/media-src to every answer of ComfyUI
+# (one allowed only civitai.com, and the app showed no picture at all); a browser takes the first of each directive.
+NO_FRAMING = {"Cache-Control": "no-cache", "X-Frame-Options": "DENY",
+              "Content-Security-Policy": "frame-ancestors 'none'; img-src 'self' blob: data:; media-src 'self' blob: data:"}
 
 
 @web.middleware
@@ -218,6 +221,20 @@ async def list_workflows(request):
 async def share_habits(request):
     # Read here like the list above (Windows: no reading while another thread writes).
     return web.json_response(STORE.habits())
+
+
+@routes.post("/phone/api/similar")
+async def similar_workflow(request):
+    """For the share dialog's "Order on phone": the shared workflow most like the one being shared, or null.
+    Body: {signatures: ["node/input/class", ...]} of every setting the dialog offers."""
+    try:
+        body = await request.json()
+        signatures = body.get("signatures") if isinstance(body, dict) else None
+        if not (isinstance(signatures, list) and len(signatures) <= 5000 and all(isinstance(s, str) and len(s) <= 500 for s in signatures)):
+            raise ValueError("signatures must be a list of strings")
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+    return web.json_response(STORE.similar(signatures))
 
 
 @routes.post("/phone/api/workflows")
@@ -395,7 +412,8 @@ async def save_order(request):
     record = _get_record(request)
     try:
         body = await request.json()
-        STORE.set_order(record["id"], body.get("keys") if isinstance(body, dict) else None)
+        body = body if isinstance(body, dict) else {}
+        STORE.set_order(record["id"], body.get("keys"), body.get("sections"), body.get("placement"))
     except ValueError as exc:
         return web.json_response({"error": str(exc)}, status=400)
     return web.json_response({"ok": True})

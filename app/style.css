@@ -5,8 +5,8 @@
   --surface-2: #2a2d3a;
   --text: #e8e9f0;
   --muted: #9a9db0;
-  /* The accent (Settings): a shade for dark and one for light, and the text on it (dark on bright greens and
-     yellows: white would be unreadable there). Purple is the default; the shades are set below. */
+  /* The accent (Settings): a shade for dark and one for light, and the text on it (dark on the bright ones in the
+     dark theme, where white would be unreadable; light orange keeps white by choice). Purple is the default; the shades are set below. */
   --on-d: #fff;
   --on-l: #fff;
   --accent: var(--acc-d);
@@ -37,7 +37,7 @@
 :root[data-accent="pink"], .swatch[data-value="pink"] { --acc-d: #ff66b3; --acc-l: #e00673; --on-d: #16171f; }
 :root[data-accent="green"], .swatch[data-value="green"] { --acc-d: #3fdb14; --acc-l: #25820c; --on-d: #16171f; }
 :root[data-accent="blue"], .swatch[data-value="blue"] { --acc-d: #436ee5; --acc-l: #295ae3; }
-:root[data-accent="yellow"], .swatch[data-value="yellow"] { --acc-d: #f7a81b; --acc-l: #f7a81b; --on-d: #16171f; --on-l: #16171f; }
+:root[data-accent="yellow"], .swatch[data-value="yellow"] { --acc-d: #f7a81b; --acc-l: #f7a81b; --on-d: #16171f; }
 :root[data-accent="gray"], .swatch[data-value="gray"] { --acc-d: #909090; --acc-l: #404040; --on-d: #16171f; }
 :root[data-theme="light"] .swatch { background: var(--acc-l); }
 @media (prefers-color-scheme: light) {
@@ -271,7 +271,8 @@ input:disabled { opacity: .5; }
 .editor-actions { display: flex; gap: 8px; margin: -4px 0 12px; flex-wrap: wrap; }
 body.editing main { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 96px); }
 
-.fields .field { background: var(--surface); border-radius: var(--radius); padding: 10px 12px 12px; }.field-head { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 6px; }
+.fields .field { background: var(--surface); border-radius: var(--radius); padding: 10px 12px 12px; }
+.field-head { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 6px; }
 .field-head:last-child { margin-bottom: 0; } /* a card with just the bypass switch */
 .field-label { font-weight: 600; flex: 1; }
 .drag, .order-btns { display: none; }
@@ -630,6 +631,16 @@ audio.media-preview { display: block; width: 100%; }
 .prompt-cat { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit;
   font-size: 15px; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .reordering .prompt-cat { pointer-events: none; }
+/* Sections of a workflow's fields, like the categories above: a heading each (tap: rename, remove), their fields in a
+   list of their own. The settings on top have no heading, and empty sections show only while reordering. */
+.field-section { display: grid; gap: 8px; }
+.field-sublist { margin: 0; }
+.field-section-head { margin: 8px 0 0; }
+.field-section-head h3 { flex: 1; }
+.field-section-name { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit;
+  font-size: 15px; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.field-section.top > .field-section-head { margin-top: 0; }
+#field-list:not(.reordering) :is(.field-section.empty, .field-section.top > .field-section-head, .field-hint) { display: none; }
 .head-btns .chip { padding: 6px 11px; white-space: nowrap; }
 .picker-group { padding: 14px 4px 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
 

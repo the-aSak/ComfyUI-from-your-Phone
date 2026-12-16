@@ -118,6 +118,8 @@ function setConn(ok, text) {
     setQueueReordering(false);
     $("#field-list").classList.remove("reordering");
     $("#reorder-btn").textContent = "Reorder";
+    $("#section-new").hidden = true;
+    $("#reset-btn").hidden = $("#delete-btn").hidden = false;
   }
   if (!ok) return;
   flushPending();
